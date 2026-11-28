@@ -214,7 +214,11 @@ export class UserService {
 
   async findById(
     id: string,
-    opts?: { includePassword?: boolean; includeTwoFactorSecret?: boolean },
+    opts?: {
+      includePassword?: boolean;
+      includeTwoFactorSecret?: boolean;
+      includeRecoveryCodeHashes?: boolean;
+    },
   ): Promise<User> {
     const user: User = await this.userRepository.findById(id, opts);
     if (!user) {
@@ -291,6 +295,54 @@ export class UserService {
     }
     this.invalidateUserCache(id);
     return updated;
+  }
+
+  /**
+   * Consumes one recovery code atomically (filter + `$pull` in a single
+   * server-side write), so a reused or regenerated code matches nothing.
+   *
+   * @returns whether the code was consumed.
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async consumeRecoveryCode(id: string, hash: string): Promise<boolean> {
+    const updated = await this.userRepository.consumeRecoveryCode(id, hash);
+    if (updated === null) {
+      const exists = await this.userRepository.findById(id);
+      if (!exists) {
+        throw DomainError.fromKind('USER_NOT_FOUND');
+      }
+      return false;
+    }
+    this.invalidateUserCache(id);
+    return true;
+  }
+
+  /**
+   * Replaces the whole recovery-code set in one write; every previous code
+   * stops being valid by construction.
+   *
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async replaceRecoveryCodes(id: string, hashes: string[]): Promise<User> {
+    const updated = await this.userRepository.replaceRecoveryCodes(id, hashes);
+    if (!updated) {
+      throw DomainError.fromKind('USER_NOT_FOUND');
+    }
+    this.invalidateUserCache(id);
+    return updated;
+  }
+
+  /**
+   * Counts the unconsumed recovery codes for the authenticated profile.
+   *
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async countRecoveryCodes(id: string): Promise<number> {
+    const count = await this.userRepository.countRecoveryCodes(id);
+    if (count === null) {
+      throw DomainError.fromKind('USER_NOT_FOUND');
+    }
+    return count;
   }
 
   async validatePassword(password: string, hashedPassword: string): Promise<boolean> {

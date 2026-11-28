@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuditAction } from '../common/audit/audit.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../user/entities/user.entity';
-import { ApplyActivateTwoFactorDoc, ApplyEnrollTwoFactorDoc } from './api-docs';
+import { ApplyActivateTwoFactorDoc, ApplyEnrollTwoFactorDoc, ApplyRegenerateRecoveryCodesDoc } from './api-docs';
 import { ActivateTwoFactorDTO } from './dto/activate-two-factor.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { TwoFactorService } from './two-factor/two-factor.service';
@@ -43,7 +43,21 @@ export class TwoFactorController {
     getBefore: () => ({ twoFactorActivationAttempt: true }),
   })
   async activate(@CurrentUser() user: User, @Body() dto: ActivateTwoFactorDTO) {
-    await this.twoFactorService.activate(user.id, dto.code);
-    return { twoFactorEnabled: true };
+    return this.twoFactorService.activate(user.id, dto.code);
+  }
+
+  @Post('recovery-codes/regenerate')
+  @HttpCode(200)
+  @ApplyRegenerateRecoveryCodesDoc()
+  @AuditAction({
+    action: 'auth.2fa.recovery-codes.regenerate',
+    resource: 'auth',
+    getResourceId: (_result, args) => (args[0] as User)?.id,
+    // Only the regeneration event is recorded: neither the plaintext codes
+    // nor their hashes may reach the audit trail.
+    getBefore: () => ({ recoveryCodesRegeneration: true }),
+  })
+  async regenerateRecoveryCodes(@CurrentUser() user: User) {
+    return { recoveryCodes: await this.twoFactorService.regenerateRecoveryCodes(user.id) };
   }
 }

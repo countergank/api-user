@@ -20,6 +20,7 @@ import { AllExceptionsFilter } from '../common/filters/all-exceptions.filter';
 import { I18nService } from '../common/i18n/i18n.service';
 import { Mock } from '../test-utils';
 import { User, UserRole } from '../user/entities/user.entity';
+import { UserService } from '../user/service/user.service';
 
 describe(AuthController.name, () => {
   describe('4.1-4.4: Rate limiting on auth endpoints', () => {
@@ -348,6 +349,7 @@ describe(AuthController.name, () => {
           { provide: ActiveSessionService, useValue: {} },
           ProfilePhotoUrlResolver,
           { provide: ConfigService, useValue: { get: () => undefined } },
+          { provide: UserService, useValue: {} },
         ],
       }).compile();
 
@@ -415,6 +417,7 @@ describe(AuthController.name, () => {
           { provide: ActiveSessionService, useValue: mockActiveSessionService },
           ProfilePhotoUrlResolver,
           { provide: ConfigService, useValue: { get: () => undefined } },
+          { provide: UserService, useValue: {} },
         ],
       }).compile();
 
@@ -487,6 +490,7 @@ describe(AuthController.name, () => {
   describe('GET /auth/me (COU-267)', () => {
     let app: INestApplication;
     let controller: AuthController;
+    let moduleFixture: TestingModule;
 
     const requestUser = {
       _id: 'mongo-object-id',
@@ -511,7 +515,7 @@ describe(AuthController.name, () => {
     } as unknown as User;
 
     beforeAll(async () => {
-      const moduleFixture: TestingModule = await Test.createTestingModule({
+      moduleFixture = await Test.createTestingModule({
         imports: [
           ThrottlerModule.forRoot([
             {
@@ -538,8 +542,8 @@ describe(AuthController.name, () => {
       await app.close();
     });
 
-    it('returns exactly the seven whitelisted fields (avatarUrl included, #539 S4)', () => {
-      const result = controller.me(requestUser);
+    it('returns exactly the eight whitelisted fields (avatarUrl and recoveryCodesRemaining included, #539 S4 / #568 S5)', async () => {
+      const result = await controller.me(requestUser);
 
       expect(Object.keys(result)).toEqual([
         'id',
@@ -549,11 +553,12 @@ describe(AuthController.name, () => {
         'role',
         'permissions',
         'avatarUrl',
+        'recoveryCodesRemaining',
       ]);
     });
 
-    it('maps role and effective permissions from request.user', () => {
-      const result = controller.me(requestUser);
+    it('maps role and effective permissions from request.user', async () => {
+      const result = await controller.me(requestUser);
 
       expect(result.id).toBe('123e4567-e89b-12d3-a456-426614174000');
       expect(result.name).toBe('Juan');
@@ -563,8 +568,24 @@ describe(AuthController.name, () => {
       expect(result.permissions).toEqual(['*']);
     });
 
-    it('never leaks internal fields carried by request.user', () => {
-      const result = controller.me(requestUser);
+    it('reports zero remaining codes for a user without the factor active', async () => {
+      const result = await controller.me(requestUser);
+
+      expect(result.recoveryCodesRemaining).toBe(0);
+    });
+
+    it('counts the remaining codes from the store for a 2FA user', async () => {
+      const userService = moduleFixture.get(UserService);
+      (userService.countRecoveryCodes as jest.Mock).mockResolvedValue(7);
+
+      const result = await controller.me({ ...requestUser, twoFactorEnabled: true });
+
+      expect(result.recoveryCodesRemaining).toBe(7);
+      expect(userService.countRecoveryCodes).toHaveBeenCalledWith(requestUser.id);
+    });
+
+    it('never leaks internal fields carried by request.user', async () => {
+      const result = await controller.me(requestUser);
 
       expect(result).not.toHaveProperty('password');
       expect(result).not.toHaveProperty('resetPasswordToken');

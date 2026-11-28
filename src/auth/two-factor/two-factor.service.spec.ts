@@ -4,6 +4,7 @@ import { authenticator } from 'otplib';
 import { DomainError } from '../../common/errors/domain.error';
 import { User } from '../../user/entities/user.entity';
 import { UserService } from '../../user/service/user.service';
+import { hashRecoveryCode } from './recovery-code';
 import { TWO_FACTOR_MAX_ATTEMPTS, TwoFactorService } from './two-factor.service';
 import { decryptTotpSecret } from './totp-cipher';
 
@@ -28,6 +29,7 @@ describe('TwoFactorService', () => {
     unsetFields: jest.Mock;
     incrementTwoFactorAttempts: jest.Mock;
     purgeTwoFactorEnrollment: jest.Mock;
+    replaceRecoveryCodes: jest.Mock;
   };
 
   const baseUser = {
@@ -62,6 +64,7 @@ describe('TwoFactorService', () => {
             unsetFields: jest.fn(),
             incrementTwoFactorAttempts: jest.fn(),
             purgeTwoFactorEnrollment: jest.fn(),
+            replaceRecoveryCodes: jest.fn(),
           },
         },
         {
@@ -142,6 +145,39 @@ describe('TwoFactorService', () => {
         'user-1',
         expect.objectContaining({ twoFactorEnabled: true, twoFactorAttempts: 0 }),
       );
+    });
+
+    it('generates 10 recovery codes on activation, persisting only their hashes in the same write', async () => {
+      const { secret, persistedSecret } = await enrollAndPersist();
+      const code = authenticator.generate(secret);
+      userService.findById.mockResolvedValue({ ...baseUser, twoFactorSecret: persistedSecret });
+      userService.update.mockClear();
+
+      const result = await service.activate('user-1', code);
+
+      expect(result.recoveryCodes).toHaveLength(10);
+      expect(new Set(result.recoveryCodes).size).toBe(10);
+      for (const recoveryCode of result.recoveryCodes) {
+        expect(recoveryCode).toMatch(/^[0-9A-HJKMNP-TV-Z]{10}$/);
+      }
+      const persisted = userService.update.mock.calls[0][1].recoveryCodeHashes as string[];
+      expect(persisted).toHaveLength(10);
+      for (const recoveryCode of result.recoveryCodes) {
+        expect(persisted).toContain(hashRecoveryCode(recoveryCode, 'user-1'));
+      }
+      for (const plaintext of result.recoveryCodes) {
+        expect(persisted).not.toContain(plaintext);
+      }
+    });
+
+    it('returns a fresh recovery set on every activation, never a stale one', async () => {
+      const { secret, persistedSecret } = await enrollAndPersist();
+      userService.findById.mockResolvedValue({ ...baseUser, twoFactorSecret: persistedSecret });
+
+      const first = await service.activate('user-1', authenticator.generate(secret));
+      const second = await service.activate('user-1', authenticator.generate(secret));
+
+      expect(second.recoveryCodes).not.toEqual(first.recoveryCodes);
     });
 
     it('rejects an invalid code with a single atomic attempt increment', async () => {

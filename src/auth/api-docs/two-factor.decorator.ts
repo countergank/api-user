@@ -19,6 +19,7 @@ import {
   ChallengeTwoFactorResponse,
   EnrollTwoFactorRequest,
   EnrollTwoFactorResponse,
+  RegenerateRecoveryCodesResponse,
 } from './examples/two-factor.examples';
 
 const RateLimitResponse = {
@@ -75,6 +76,29 @@ export function ApplyChallengeTwoFactorDoc() {
     ApiInternalServerErrorResponse({ description: 'Internal Server Error', type: InternalErrorDTO }),
     ApiResponse(RateLimitResponse),
     ApiBody({ schema: { $ref: getSchemaPath(ChallengeTwoFactorRequest) } }),
+  );
+}
+
+export function ApplyRegenerateRecoveryCodesDoc() {
+  return applyDecorators(
+    ApiOperation({
+      summary: 'Regenerar los códigos de recuperación del segundo factor',
+      description:
+        'Reemplaza el set completo de códigos de recuperación en una sola escritura: todos los códigos ' +
+        'anteriores quedan invalidados de inmediato. El set nuevo se muestra una única vez en esta ' +
+        'respuesta. Requiere el segundo factor activo.',
+    }),
+    ApiBearerAuth(),
+    ApiExtraModels(RegenerateRecoveryCodesResponse),
+    ApiResponse({
+      status: 200,
+      description: 'Set nuevo de códigos de recuperación generado',
+      schema: { $ref: getSchemaPath(RegenerateRecoveryCodesResponse) },
+    }),
+    ApiBadRequestResponse({ description: 'Segundo factor no activo', type: BadRequestDTO }),
+    ApiUnauthorizedResponse({ description: 'No autenticado o token inválido' }),
+    ApiInternalServerErrorResponse({ description: 'Internal Server Error', type: InternalErrorDTO }),
+    ApiResponse(RateLimitResponse),
   );
 }
 

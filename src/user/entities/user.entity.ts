@@ -149,6 +149,16 @@ export class User extends Base {
   @Prop({ default: 0 })
   twoFactorAttempts?: number;
 
+  /**
+   * sha256 hashes of the one-time recovery codes (#568), salted with the
+   * user id — never the plaintext codes. `select: false` keeps them out of
+   * every default query, DTO, cache and log, mirroring `twoFactorSecret`;
+   * only the recovery-code flows select them explicitly. Consumption and
+   * regeneration are single atomic writes against this array.
+   */
+  @Prop({ type: [String], select: false })
+  recoveryCodeHashes?: string[];
+
   @Prop({ default: 0 })
   failedLoginAttempts: number;
 
