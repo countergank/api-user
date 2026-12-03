@@ -5,6 +5,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../user/entities/user.entity';
 import { ApplyActivateTwoFactorDoc, ApplyEnrollTwoFactorDoc, ApplyRegenerateRecoveryCodesDoc } from './api-docs';
 import { ActivateTwoFactorDTO } from './dto/activate-two-factor.dto';
+import { RegenerateRecoveryCodesDTO } from './dto/regenerate-recovery-codes.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { TwoFactorService } from './two-factor/two-factor.service';
 
@@ -57,7 +58,9 @@ export class TwoFactorController {
     // nor their hashes may reach the audit trail.
     getBefore: () => ({ recoveryCodesRegeneration: true }),
   })
-  async regenerateRecoveryCodes(@CurrentUser() user: User) {
-    return { recoveryCodes: await this.twoFactorService.regenerateRecoveryCodes(user.id) };
+  async regenerateRecoveryCodes(@CurrentUser() user: User, @Body() dto: RegenerateRecoveryCodesDTO) {
+    return {
+      recoveryCodes: await this.twoFactorService.regenerateRecoveryCodes(user.id, dto.currentPassword),
+    };
   }
 }

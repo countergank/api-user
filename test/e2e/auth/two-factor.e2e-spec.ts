@@ -379,10 +379,52 @@ describe('TwoFactorController (e2e)', () => {
       await request(app.getHttpServer()).post('/auth/2fa/recovery-codes/regenerate').expect(401);
     });
 
+    it('rejects regeneration without the current password with 400', async () => {
+      await request(app.getHttpServer())
+        .post('/auth/2fa/recovery-codes/regenerate')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({})
+        .expect(400);
+    });
+
+    it('rejects regeneration with a wrong password with 401 UA-AUTH-002', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/recovery-codes/regenerate')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ currentPassword: 'wrong-password' })
+        .expect(401);
+
+      expect(response.body.code).toBe('UA-AUTH-002');
+    });
+
+    it('rejects regeneration for a user without an active factor with 400 UA-AUTH-012', async () => {
+      const plainUser = {
+        email: `noregen-${Date.now()}@example.com`,
+        userName: `noregen-${Date.now()}`,
+        password: 'TestW0rd!x97',
+        name: 'No',
+        lastName: 'Regen',
+      };
+      const registered = await request(app.getHttpServer()).post('/auth/register').send(plainUser).expect(201);
+      await request(app.getHttpServer())
+        .post('/auth/verify-email')
+        .send({ token: registered.body.verificationToken })
+        .expect(200);
+
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/recovery-codes/regenerate')
+        .set('Authorization', `Bearer ${registered.body.accessToken}`)
+        .send({ currentPassword: plainUser.password })
+        .expect(400);
+
+      expect(response.body.code).toBe('UA-AUTH-012');
+    });
+
     it('regenerates the set and invalidates every previous code (S4, S6)', async () => {
       const regeneration = await request(app.getHttpServer())
         .post('/auth/2fa/recovery-codes/regenerate')
         .set('Authorization', `Bearer ${accessToken}`)
+        .send({ currentPassword: testUser.password })
         .expect(200);
 
       expect(regeneration.body.recoveryCodes).toHaveLength(10);

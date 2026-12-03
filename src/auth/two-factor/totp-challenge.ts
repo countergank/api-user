@@ -6,7 +6,7 @@ import { DomainError } from '../../common/errors/domain.error';
 import { RedisService } from '../../config/redis';
 import { User } from '../../user/entities/user.entity';
 import { UserService } from '../../user/service/user.service';
-import { hashRecoveryCode } from './recovery-code';
+import { RECOVERY_CODE_LENGTH, deriveRecoveryCodeHmacKey, hashRecoveryCode } from './recovery-code';
 import { decryptTotpSecret } from './totp-cipher';
 
 /** Wrong codes allowed against one challenge, the valid attempt included. */
@@ -61,6 +61,8 @@ export class TwoFactorChallengeService {
   /** Cloned with a ±1 step window so clock drift between phone and server
    * does not reject a valid code; the global preset stays untouched. */
   private readonly totp = authenticator.clone({ window: TOTP_WINDOW_STEPS });
+
+  private recoveryCodeHmacKey?: Buffer;
 
   constructor(
     private readonly userService: UserService,
@@ -123,20 +125,39 @@ export class TwoFactorChallengeService {
       throw DomainError.fromKind('INVALID_TWO_FACTOR_CHALLENGE');
     }
 
-    const verified =
-      (await this.settlesWithTotp(user, code)) || (await this.settlesWithRecoveryCode(user, code));
-    if (!verified) {
+    const settledWithTotp = await this.settleWithTotp(user, code);
+    if (!settledWithTotp && code.length !== RECOVERY_CODE_LENGTH) {
+      // Not the recovery-code shape: no settlement query can match, so the
+      // wrong-code error skips the store roundtrip entirely.
       throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
+    }
+    let consumedRecoveryCode = false;
+    if (!settledWithTotp) {
+      consumedRecoveryCode = await this.settleWithRecoveryCode(user, code);
+      if (!consumedRecoveryCode) {
+        throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
+      }
     }
 
     const claimed = (await client.eval(CLAIM_CHALLENGE_SCRIPT, 1, key)) as string | null;
     if (claimed === null) {
+      if (consumedRecoveryCode) {
+        // Give the burned code back: a concurrent submission already claimed
+        // the challenge, so this code must stay live instead of dying with the
+        // losing submission. A concurrent regenerate could theoretically
+        // re-add a stale-set hash; losing a code permanently to a double
+        // submit is the worse and far more common failure.
+        await this.userService.restoreRecoveryCode(
+          user.id,
+          hashRecoveryCode(code, user.id, this.recoveryCodeKey),
+        );
+      }
       throw DomainError.fromKind('INVALID_TWO_FACTOR_CHALLENGE');
     }
     return user.id;
   }
 
-  private async settlesWithTotp(user: User, code: string): Promise<boolean> {
+  private async settleWithTotp(user: User, code: string): Promise<boolean> {
     if (!user.twoFactorSecret) {
       return false;
     }
@@ -159,11 +180,21 @@ export class TwoFactorChallengeService {
    * because the code is retyped by hand — through the atomic `$pull`, so a
    * reused or regenerated code settles nothing.
    */
-  private async settlesWithRecoveryCode(user: User, code: string): Promise<boolean> {
+  private async settleWithRecoveryCode(user: User, code: string): Promise<boolean> {
     if (!(user.recoveryCodeHashes ?? []).length) {
       return false;
     }
-    return this.userService.consumeRecoveryCode(user.id, hashRecoveryCode(code, user.id));
+    return this.userService.consumeRecoveryCode(
+      user.id,
+      hashRecoveryCode(code, user.id, this.recoveryCodeKey),
+    );
+  }
+
+  private get recoveryCodeKey(): Buffer {
+    this.recoveryCodeHmacKey ??= deriveRecoveryCodeHmacKey(
+      this.configService.getOrThrow<string>('ENCRYPTION_PASSWORD'),
+    );
+    return this.recoveryCodeHmacKey;
   }
 
   private challengeKey(token: string): string {

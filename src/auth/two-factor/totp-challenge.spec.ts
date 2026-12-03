@@ -4,7 +4,7 @@ import { DomainError } from '../../common/errors/domain.error';
 import { User } from '../../user/entities/user.entity';
 import { UserService } from '../../user/service/user.service';
 import { RedisService } from '../../config/redis';
-import { hashRecoveryCode } from './recovery-code';
+import { deriveRecoveryCodeHmacKey, hashRecoveryCode, RECOVERY_CODE_LENGTH } from './recovery-code';
 import { encryptTotpSecret } from './totp-cipher';
 import {
   TWO_FACTOR_CHALLENGE_ATTEMPTS,
@@ -13,6 +13,7 @@ import {
 } from './totp-challenge';
 
 const ENCRYPTION_PASSWORD = 'unit-test-encryption-password';
+const HMAC_KEY = deriveRecoveryCodeHmacKey(ENCRYPTION_PASSWORD);
 
 async function expectDomainError(promise: Promise<unknown>, kind: string): Promise<void> {
   let thrown: unknown;
@@ -69,7 +70,7 @@ class FakeRedis {
 
 describe('TwoFactorChallengeService', () => {
   let service: TwoFactorChallengeService;
-  let userService: { findById: jest.Mock; consumeRecoveryCode: jest.Mock };
+  let userService: { findById: jest.Mock; consumeRecoveryCode: jest.Mock; restoreRecoveryCode: jest.Mock };
   let redis: FakeRedis;
 
   const baseUser = {
@@ -93,7 +94,7 @@ describe('TwoFactorChallengeService', () => {
   }
 
   beforeEach(() => {
-    userService = { findById: jest.fn(), consumeRecoveryCode: jest.fn() };
+    userService = { findById: jest.fn(), consumeRecoveryCode: jest.fn(), restoreRecoveryCode: jest.fn() };
     redis = new FakeRedis();
     service = new TwoFactorChallengeService(
       userService as unknown as UserService,
@@ -116,7 +117,7 @@ describe('TwoFactorChallengeService', () => {
 
   /** Wires the owner with one live recovery code, mirroring the real $pull. */
   function withRecoveryCode(...codes: string[]): void {
-    const hashes = codes.map((code) => hashRecoveryCode(code, 'user-1'));
+    const hashes = codes.map((code) => hashRecoveryCode(code, 'user-1', HMAC_KEY));
     userService.findById.mockImplementation(async () => ({
       ...baseUser,
       twoFactorSecret: encryptTotpSecret(authenticator.generateSecret(), ENCRYPTION_PASSWORD),
@@ -239,7 +240,7 @@ describe('TwoFactorChallengeService', () => {
       expect(redis.hashes.has(challengeKeyOf(token))).toBe(false);
       expect(userService.consumeRecoveryCode).toHaveBeenCalledWith(
         'user-1',
-        hashRecoveryCode('ABCD234567', 'user-1'),
+        hashRecoveryCode('ABCD234567', 'user-1', HMAC_KEY),
       );
     });
 
@@ -288,13 +289,44 @@ describe('TwoFactorChallengeService', () => {
       userService.findById.mockResolvedValue({
         ...baseUser,
         twoFactorSecret: 'v1:garbage',
-        recoveryCodeHashes: [hashRecoveryCode('ABCD234567', 'user-1')],
+        recoveryCodeHashes: [hashRecoveryCode('ABCD234567', 'user-1', HMAC_KEY)],
       });
       userService.consumeRecoveryCode.mockResolvedValue(true);
 
       const userId = await service.verifyChallenge(token, 'ABCD234567');
 
       expect(userId).toBe('user-1');
+    });
+
+    it('gives a consumed recovery code back when the claim of the challenge fails, then rejects the submission', async () => {
+      const { token } = await startedChallenge();
+      withRecoveryCode('ABCD234567');
+      // A concurrent submission already won the claim: the code was pulled
+      // from the set, but the losing submission did not get the challenge.
+      userService.consumeRecoveryCode.mockImplementation(async () => {
+        redis.hashes.delete(challengeKeyOf(token));
+        return true;
+      });
+
+      await expectDomainError(service.verifyChallenge(token, 'ABCD234567'), 'INVALID_TWO_FACTOR_CHALLENGE');
+
+      expect(userService.restoreRecoveryCode).toHaveBeenCalledTimes(1);
+      expect(userService.restoreRecoveryCode).toHaveBeenCalledWith(
+        'user-1',
+        hashRecoveryCode('ABCD234567', 'user-1', HMAC_KEY),
+      );
+    });
+
+    it('reaches no settlement query for a code without the recovery shape after TOTP fails', async () => {
+      const { token, secret } = await startedChallenge();
+      withRecoveryCode('ABCD234567');
+      const wrongCode = wrongCodeFor(secret); // six-digit wrong TOTP
+      expect(wrongCode.length).not.toBe(RECOVERY_CODE_LENGTH);
+
+      await expectDomainError(service.verifyChallenge(token, wrongCode), 'INVALID_TWO_FACTOR_CODE');
+
+      expect(userService.consumeRecoveryCode).not.toHaveBeenCalled();
+      expect(userService.restoreRecoveryCode).not.toHaveBeenCalled();
     });
   });
 });

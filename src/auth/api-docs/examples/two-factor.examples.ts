@@ -43,6 +43,14 @@ export class ActivateTwoFactorResponse {
   recoveryCodes: string[];
 }
 
+export class RegenerateRecoveryCodesRequest {
+  @ApiProperty({
+    example: 'TestW0rd!x97',
+    description: 'Contraseña actual del usuario: regenerar códigos exige confirmarla',
+  })
+  currentPassword: string;
+}
+
 export class RegenerateRecoveryCodesResponse {
   @ApiProperty({
     example: ['A4KB2M7RXY', 'QP3WN9HCE2', 'Z8TFKD4VRS'],

@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { ClientSession, Model } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import { DomainError } from '../../common/errors/domain.error';
 import { escapeRegExp, isLocal } from '../../common/utils';
 import { EncodeService } from '../../encode/encode.service';
@@ -282,15 +282,37 @@ export class UserRepository implements OnApplicationBootstrap {
   }
 
   /**
-   * Counts the unconsumed recovery codes. The field is `select: false`, so
-   * the projection opts in explicitly; nothing but the count leaves this
-   * method.
+   * Re-adds a hash after a failed challenge claim: the consuming `$pull`
+   * committed, but a concurrent submission won the challenge, so the code
+   * must stay live. `$addToSet` keeps the set duplicate-free.
    *
-   * @returns the remaining count, or `null` when the document does not exist.
+   * @returns the updated user, or `null` when the document does not exist.
+   */
+  async restoreRecoveryCode(id: string, hash: string): Promise<User | null> {
+    return this.userModel
+      .findByIdAndUpdate(id, { $addToSet: { recoveryCodeHashes: hash } }, { new: true })
+      .exec();
+  }
+
+  /**
+   * Counts the unconsumed recovery codes without loading the hash array: the
+   * aggregation projects the size on the server instead of fetching every
+   * hash to count in memory.
+   *
+   * @returns the remaining count, `0` for a malformed id, or `null` when the
+   * document does not exist.
    */
   async countRecoveryCodes(id: string): Promise<number | null> {
-    const user = await this.userModel.findById(id).select('+recoveryCodeHashes').lean().exec();
-    return user ? (user.recoveryCodeHashes ?? []).length : null;
+    if (!Types.ObjectId.isValid(id)) {
+      return 0;
+    }
+    const results = await this.userModel
+      .aggregate<{ count: number }>([
+        { $match: { _id: new Types.ObjectId(id) } },
+        { $project: { _id: 0, count: { $size: { $ifNull: ['$recoveryCodeHashes', []] } } } },
+      ])
+      .exec();
+    return results[0]?.count ?? null;
   }
 
   async validatePassword(password: string, hashedPassword: string): Promise<boolean> {

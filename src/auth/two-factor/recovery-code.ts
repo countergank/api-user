@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, scryptSync } from 'node:crypto';
 
 /**
  * Recovery-code policy for the second factor (#568).
@@ -15,25 +15,33 @@ export const RECOVERY_CODE_LENGTH = 10;
 export const RECOVERY_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 /**
- * Draws the configured amount of codes from the CSPRNG. `randomBytes` is
- * mapped onto the alphabet by rejection sampling, which keeps every character
- * uniform — a modulo mapping would skew the distribution.
+ * The HMAC key is derived from the server secret with a fixed per-purpose
+ * salt, so it stays stable across processes and restarts (same scheme as the
+ * TOTP cipher): uniqueness comes from the userId in the message, and the
+ * ENCRYPTION_PASSWORD stays the only secret.
+ */
+const HMAC_SALT = 'recovery-code-hmac-v1';
+const HMAC_KEY_LENGTH = 32;
+
+/** Derives the HMAC key shared by all recovery-code hashes of the deployment. */
+export function deriveRecoveryCodeHmacKey(password: string): Buffer {
+  return scryptSync(password, HMAC_SALT, HMAC_KEY_LENGTH);
+}
+
+/**
+ * Draws the configured amount of codes from the CSPRNG.
+ *
+ * 256 % RECOVERY_CODE_ALPHABET.length === 0, so a modulo mapping keeps every
+ * character uniform; an alphabet whose length does not divide 256 must
+ * revisit this mapping.
  */
 export function generateRecoveryCodes(count = RECOVERY_CODE_COUNT): string[] {
   const codes: string[] = [];
   while (codes.length < count) {
-    const bytes = randomBytes(RECOVERY_CODE_LENGTH * 2);
-    let code = '';
-    for (const byte of bytes) {
-      if (byte >= 256 - (256 % RECOVERY_CODE_ALPHABET.length)) {
-        continue;
-      }
-      code += RECOVERY_CODE_ALPHABET[byte % RECOVERY_CODE_ALPHABET.length];
-      if (code.length === RECOVERY_CODE_LENGTH) {
-        break;
-      }
-    }
-    if (code.length === RECOVERY_CODE_LENGTH && !codes.includes(code)) {
+    const code = Array.from(randomBytes(RECOVERY_CODE_LENGTH), (byte) =>
+      RECOVERY_CODE_ALPHABET[byte % RECOVERY_CODE_ALPHABET.length],
+    ).join('');
+    if (!codes.includes(code)) {
       codes.push(code);
     }
   }
@@ -41,10 +49,11 @@ export function generateRecoveryCodes(count = RECOVERY_CODE_COUNT): string[] {
 }
 
 /**
- * sha256 of the uppercased code salted with the user id, same scheme as the
- * email-change-code family. The plaintext code never reaches the document,
- * and two users that draw the same code never share a stored hash.
+ * HMAC-SHA256 of the message `userId:uppercased code`, keyed by the derived
+ * server secret. The plaintext code never reaches the document, a database
+ * dump cannot grind the ~50-bit code space offline, and two users that draw
+ * the same code never share a stored hash.
  */
-export function hashRecoveryCode(code: string, userId: string): string {
-  return createHash('sha256').update(`${userId}:${code.toUpperCase()}`).digest('hex');
+export function hashRecoveryCode(code: string, userId: string, key: Buffer): string {
+  return createHmac('sha256', key).update(`${userId}:${code.toUpperCase()}`).digest('hex');
 }

@@ -318,6 +318,21 @@ export class UserService {
   }
 
   /**
+   * Re-adds one recovery-code hash without duplicating it (challenge-claim
+   * compensation), so the code stays live for the winner of a concurrent
+   * submission.
+   *
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async restoreRecoveryCode(id: string, hash: string): Promise<void> {
+    const updated = await this.userRepository.restoreRecoveryCode(id, hash);
+    if (!updated) {
+      throw DomainError.fromKind('USER_NOT_FOUND');
+    }
+    this.invalidateUserCache(id);
+  }
+
+  /**
    * Replaces the whole recovery-code set in one write; every previous code
    * stops being valid by construction.
    *
