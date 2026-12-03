@@ -197,6 +197,13 @@ export const ErrorKind = {
     statusCode: 401,
     defaultMessage: 'Invalid or expired two-factor challenge',
   },
+  TWO_FACTOR_ALREADY_ACTIVE: {
+    kind: 'TWO_FACTOR_ALREADY_ACTIVE',
+    group: 'AUTH',
+    code: 'UA-AUTH-015',
+    statusCode: 409,
+    defaultMessage: 'Two-factor authentication is already active for this account',
+  },
   // ── Security / Guards (SEC) ────────────────────────────
   INVALID_TOKEN: {
     kind: 'INVALID_TOKEN',

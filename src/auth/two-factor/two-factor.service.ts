@@ -47,7 +47,15 @@ export class TwoFactorService {
    * secret and leaves two-factor disabled until the new secret is activated.
    */
   async enroll(userId: string, email: string): Promise<TwoFactorEnrollment> {
-    await this.userService.findById(userId);
+    const user = await this.userService.findById(userId);
+
+    // An active factor is a credential in production: enrolling again would
+    // silently replace its secret and disable it (#574). Replacing an active
+    // factor must be an explicit lifecycle action (disable, #570), never a
+    // side effect of opening the profile card.
+    if (user.twoFactorEnabled) {
+      throw DomainError.fromKind('TWO_FACTOR_ALREADY_ACTIVE');
+    }
 
     const secret = authenticator.generateSecret();
     const otpauthUrl = authenticator.keyuri(

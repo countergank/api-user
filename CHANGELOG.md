@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Second-factor enrollment guard (issue #574)** — `POST /auth/2fa/enroll` no longer silently replaces the state of an already-active second factor (which disabled 2FA and orphaned the authenticator app's secret, e.g. when the ui-user profile card called enroll on mount). It now answers **409 Conflict** with the new error code `UA-AUTH-015` (`TWO_FACTOR_ALREADY_ACTIVE`) and leaves the secret, the enabled flag and the attempt budget untouched; the login challenge keeps accepting the original TOTP code. Enrollment for users without an active factor (new, purged after exhausting the activation budget, or expired) behaves exactly as before. Replacing an active factor requires disabling it first once #570 lands.
+
 ### Changed
 
 - **Secrets management migrated from Doppler to Infisical Cloud (issue #531)** — `scripts/resolve-env.sh`, `make dev`, `make up`, `make docker:rebuild`, `make migrate*` and `make ghcr:up` now resolve environment secrets from Infisical (`infisical secrets-manager`) instead of Doppler. Resolution order: explicit `ENV_FILE` → Infisical (`--env=dev|staging|prod`) → local `.env.<env>`. The repo links to the Infisical project via the committed `.infisical.yaml`. Headless machines (servers) authenticate with a machine identity via `INFISICAL_TOKEN` + `INFISICAL_PROJECT_ID`; developer machines use `infisical login`. The three previously duplicated Doppler paths (resolver, `docker:rebuild`, `migrate*`) are consolidated into one, and rendered secret files now always use a `mktemp` directory with `chmod 600`.

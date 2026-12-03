@@ -99,8 +99,8 @@ describe('ErrorKind registry — COU-209 new entries', () => {
     expect(entry.defaultMessage).toBe(expected.defaultMessage);
   });
 
-  it('keeps the registry at 37 kinds (36 + INVALID_TWO_FACTOR_CHALLENGE from #567)', () => {
-    expect(Object.keys(ErrorKind)).toHaveLength(37);
+  it('keeps the registry at 38 kinds (37 + TWO_FACTOR_ALREADY_ACTIVE from #574)', () => {
+    expect(Object.keys(ErrorKind)).toHaveLength(38);
   });
 
   it('registers INVALID_EMAIL_CHANGE_CODE as UA-AUTH-010 (401) for COU-263 (S1)', () => {

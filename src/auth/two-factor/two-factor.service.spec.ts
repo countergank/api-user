@@ -134,6 +134,14 @@ describe('TwoFactorService', () => {
       expect(userService.findById).toHaveBeenCalledWith('user-1');
       expect(userService.findById).toHaveBeenCalledTimes(1);
     });
+
+    it('rejects enrolling when the second factor is already active, keeping the secret and the flag intact', async () => {
+      userService.findById.mockResolvedValue({ ...baseUser, twoFactorEnabled: true });
+
+      await expectDomainError(service.enroll('user-1', 'user@example.com'), 'TWO_FACTOR_ALREADY_ACTIVE');
+
+      expect(userService.update).not.toHaveBeenCalled();
+    });
   });
 
   describe('activate', () => {
