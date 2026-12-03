@@ -572,6 +572,46 @@ describe(UserRepository.name, () => {
     });
   });
 
+  describe(`${UserRepository.name}.startTwoFactorEnrollment`, () => {
+    beforeEach(() => {
+      jest.spyOn(encodeService, 'hash').mockResolvedValue(new HashMock().getMock());
+    });
+
+    it('persists the pending secret and disables the flag in one atomic write', async () => {
+      const user = await repository.create(new UserMock());
+
+      const updated = await repository.startTwoFactorEnrollment(user.id, 'v1:ciphertext');
+
+      expect(updated).not.toBeNull();
+      expect(updated?.twoFactorEnabled).toBe(false);
+      expect(updated?.twoFactorAttempts).toBe(0);
+      const stored = await userModel.findById(user.id).select('+twoFactorSecret').exec();
+      expect(stored?.twoFactorSecret).toBe('v1:ciphertext');
+    });
+
+    it('matches nothing when the factor is already active: the flag survives intact', async () => {
+      const user = await repository.create(new UserMock());
+      await userModel
+        .findByIdAndUpdate(user.id, {
+          $set: { twoFactorEnabled: true, twoFactorSecret: 'v1:active', twoFactorAttempts: 0 },
+        })
+        .exec();
+
+      const updated = await repository.startTwoFactorEnrollment(user.id, 'v1:new');
+
+      expect(updated).toBeNull();
+      const stored = await userModel.findById(user.id).select('+twoFactorSecret').exec();
+      expect(stored?.twoFactorSecret).toBe('v1:active');
+      expect(stored?.twoFactorEnabled).toBe(true);
+    });
+
+    it('returns null when the document does not exist', async () => {
+      await expect(
+        repository.startTwoFactorEnrollment('679a4b15c4b04a1f9e2d3c7b', 'v1:x'),
+      ).resolves.toBeNull();
+    });
+  });
+
   describe(`${UserRepository.name}.${UserRepository.prototype.countRecoveryCodes.name}`, () => {
     beforeEach(() => {
       jest.spyOn(encodeService, 'hash').mockResolvedValue(new HashMock().getMock());

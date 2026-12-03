@@ -14,8 +14,6 @@ describe('TwoFactorController (e2e)', () => {
   let accessToken: string;
   let adminToken: string;
   let userId: string;
-  /** Secret of the main user's activated factor, shared with the #574 guard describe. */
-  let activeSecret: string;
 
   const testUser = {
     email: `totp-${Date.now()}@example.com`,
@@ -119,7 +117,6 @@ describe('TwoFactorController (e2e)', () => {
         .set('Authorization', `Bearer ${accessToken}`)
         .expect(201);
       secret = response.body.secret;
-      activeSecret = secret;
     });
 
     it('rejects a wrong code with 401', async () => {
@@ -153,10 +150,31 @@ describe('TwoFactorController (e2e)', () => {
   });
 
   describe('#574 enroll guard on an active factor', () => {
+    // Self-contained: the activated factor belongs to this describe's own
+    // user, so a failure or filter in another describe can never mask the
+    // guard's outcome through shared state.
+    let guardUser: { email: string; password: string; accessToken: string };
+    let secret: string;
+
+    beforeAll(async () => {
+      guardUser = await registerVerifiedUser();
+      const enroll = await request(app.getHttpServer())
+        .post('/auth/2fa/enroll')
+        .set('Authorization', `Bearer ${guardUser.accessToken}`)
+        .expect(201);
+      secret = enroll.body.secret;
+
+      await request(app.getHttpServer())
+        .post('/auth/2fa/activate')
+        .set('Authorization', `Bearer ${guardUser.accessToken}`)
+        .send({ code: authenticator.generate(secret) })
+        .expect(200);
+    });
+
     it('rejects enrolling with 409 UA-AUTH-015', async () => {
       const response = await request(app.getHttpServer())
         .post('/auth/2fa/enroll')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${guardUser.accessToken}`)
         .expect(409);
 
       expect(response.body.code).toBe('UA-AUTH-015');
@@ -165,13 +183,13 @@ describe('TwoFactorController (e2e)', () => {
     it('keeps the factor intact: the original secret still settles the login challenge', async () => {
       const login = await request(app.getHttpServer())
         .post('/auth/login')
-        .send({ email: testUser.email, password: testUser.password })
+        .send({ email: guardUser.email, password: guardUser.password })
         .expect(200);
       expect(login.body.twoFactorRequired).toBe(true);
 
       const response = await request(app.getHttpServer())
         .post('/auth/2fa/challenge')
-        .send({ challengeToken: login.body.challengeToken, code: authenticator.generate(activeSecret) })
+        .send({ challengeToken: login.body.challengeToken, code: authenticator.generate(secret) })
         .expect(200);
 
       expect(response.body.accessToken).toBeTruthy();
@@ -212,6 +230,13 @@ describe('TwoFactorController (e2e)', () => {
         .expect(400);
 
       expect(response.body.code).toBe('UA-AUTH-012');
+
+      // A purged enrollment is not an active factor: starting a fresh one
+      // still answers 201 (#574 acceptance criterion).
+      await request(app.getHttpServer())
+        .post('/auth/2fa/enroll')
+        .set('Authorization', `Bearer ${budgetToken}`)
+        .expect(201);
     });
   });
 

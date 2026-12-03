@@ -65,11 +65,12 @@ export class TwoFactorService {
     );
     const encrypted = encryptTotpSecret(secret, this.encryptionPassword);
 
-    await this.userService.update(userId, {
-      twoFactorSecret: encrypted,
-      twoFactorEnabled: false,
-      twoFactorAttempts: 0,
-    } as Partial<User>);
+    // Atomic close of the check-then-act window: the conditional write only
+    // matches a still-disabled factor, so a concurrent activate that flips
+    // the flag after the read above leaves the active secret intact (#574).
+    if (!(await this.userService.startTwoFactorEnrollment(userId, encrypted))) {
+      throw DomainError.fromKind('TWO_FACTOR_ALREADY_ACTIVE');
+    }
 
     return { secret, otpauthUrl };
   }
