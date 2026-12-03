@@ -52,7 +52,7 @@ describe(MeResponseDTO.name, () => {
     );
   });
 
-  it('exposes exactly the seven whitelisted fields (no internal field leaks)', () => {
+  it('exposes exactly the eight whitelisted fields (no internal field leaks, #568 S5)', () => {
     const result = MeResponseDTO.of(input);
 
     expect(Object.keys(result)).toEqual([
@@ -63,7 +63,13 @@ describe(MeResponseDTO.name, () => {
       'role',
       'permissions',
       'avatarUrl',
+      'recoveryCodesRemaining',
     ]);
+  });
+
+  it('defaults recoveryCodesRemaining to zero when the caller does not resolve it (#568 S5)', () => {
+    expect(MeResponseDTO.of(input).recoveryCodesRemaining).toBe(0);
+    expect(MeResponseDTO.of(input, undefined, 7).recoveryCodesRemaining).toBe(7);
   });
 
   it('never copies sensitive or internal fields present on the input', () => {

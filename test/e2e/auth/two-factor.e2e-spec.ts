@@ -5,9 +5,9 @@ import { createTestApp } from '../../helpers/create-test-app';
 import { seedAdminForE2E } from '../../helpers/seed-admin';
 
 /**
- * E2E del segundo factor: enrolamiento TOTP (#566) y challenge del login
- * (#567). El challenge cubre ambos caminos de login, el budget de códigos y
- * la compatibilidad del login sin 2FA.
+ * E2E del segundo factor: enrolamiento TOTP (#566), challenge del login
+ * (#567) y códigos de recuperación (#568). El challenge cubre ambos caminos
+ * de login, el budget de códigos y la compatibilidad del login sin 2FA.
  */
 describe('TwoFactorController (e2e)', () => {
   let app: INestApplication;
@@ -298,6 +298,185 @@ describe('TwoFactorController (e2e)', () => {
       expect(response.body.refreshToken).toBeTruthy();
       expect(response.body).not.toHaveProperty('challengeToken');
       expect(response.body).not.toHaveProperty('twoFactorRequired');
+    });
+  });
+
+  describe('#568 recovery codes', () => {
+    let recoveryCodes: string[];
+
+    /**
+     * A fresh enrollment closes over the activation that mints the recovery
+     * set: the codes leave the server exactly once, in this response.
+     */
+    beforeAll(async () => {
+      const enroll = await request(app.getHttpServer())
+        .post('/auth/2fa/enroll')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(201);
+
+      const activation = await request(app.getHttpServer())
+        .post('/auth/2fa/activate')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ code: authenticator.generate(enroll.body.secret) })
+        .expect(200);
+
+      recoveryCodes = activation.body.recoveryCodes;
+    });
+
+    it('activation returns 10 single-use codes shown exactly once (S1)', () => {
+      expect(recoveryCodes).toHaveLength(10);
+      expect(new Set(recoveryCodes).size).toBe(10);
+      for (const code of recoveryCodes) {
+        expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{10}$/);
+      }
+    });
+
+    it('counts the remaining codes through /auth/me (S5)', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+
+      expect(response.body.recoveryCodesRemaining).toBe(10);
+    });
+
+    it('settles a pending challenge with a recovery code, consuming it (S2)', async () => {
+      const login = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: testUser.email, password: testUser.password })
+        .expect(200);
+
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/challenge')
+        .send({ challengeToken: login.body.challengeToken, code: recoveryCodes[0] })
+        .expect(200);
+
+      expect(response.body.accessToken).toBeTruthy();
+      expect(response.body.refreshToken).toBeTruthy();
+
+      const me = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${response.body.accessToken}`)
+        .expect(200);
+      expect(me.body.recoveryCodesRemaining).toBe(9);
+    });
+
+    it('rejects the reuse of an already consumed code (S3)', async () => {
+      const login = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: testUser.email, password: testUser.password })
+        .expect(200);
+
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/challenge')
+        .send({ challengeToken: login.body.challengeToken, code: recoveryCodes[0] })
+        .expect(401);
+
+      expect(response.body.code).toBe('UA-AUTH-013');
+    });
+
+    it('requires authentication to regenerate the set (S4)', async () => {
+      await request(app.getHttpServer()).post('/auth/2fa/recovery-codes/regenerate').expect(401);
+    });
+
+    it('rejects regeneration without the current password with 400', async () => {
+      await request(app.getHttpServer())
+        .post('/auth/2fa/recovery-codes/regenerate')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({})
+        .expect(400);
+    });
+
+    it('rejects regeneration with a wrong password with 401 UA-AUTH-002', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/recovery-codes/regenerate')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ currentPassword: 'wrong-password' })
+        .expect(401);
+
+      expect(response.body.code).toBe('UA-AUTH-002');
+    });
+
+    it('rejects regeneration for a user without an active factor with 400 UA-AUTH-012', async () => {
+      const plainUser = {
+        email: `noregen-${Date.now()}@example.com`,
+        userName: `noregen-${Date.now()}`,
+        password: 'TestW0rd!x97',
+        name: 'No',
+        lastName: 'Regen',
+      };
+      const registered = await request(app.getHttpServer()).post('/auth/register').send(plainUser).expect(201);
+      await request(app.getHttpServer())
+        .post('/auth/verify-email')
+        .send({ token: registered.body.verificationToken })
+        .expect(200);
+
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/recovery-codes/regenerate')
+        .set('Authorization', `Bearer ${registered.body.accessToken}`)
+        .send({ currentPassword: plainUser.password })
+        .expect(400);
+
+      expect(response.body.code).toBe('UA-AUTH-012');
+    });
+
+    it('regenerates the set and invalidates every previous code (S4, S6)', async () => {
+      const regeneration = await request(app.getHttpServer())
+        .post('/auth/2fa/recovery-codes/regenerate')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ currentPassword: testUser.password })
+        .expect(200);
+
+      expect(regeneration.body.recoveryCodes).toHaveLength(10);
+      expect(new Set(regeneration.body.recoveryCodes).size).toBe(10);
+      expect(regeneration.body.recoveryCodes).not.toEqual(recoveryCodes);
+      for (const oldCode of recoveryCodes) {
+        expect(regeneration.body.recoveryCodes).not.toContain(oldCode);
+      }
+
+      const login = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: testUser.email, password: testUser.password })
+        .expect(200);
+
+      const stale = await request(app.getHttpServer())
+        .post('/auth/2fa/challenge')
+        .send({ challengeToken: login.body.challengeToken, code: recoveryCodes[1] })
+        .expect(401);
+      expect(stale.body.code).toBe('UA-AUTH-013');
+
+      const freshLogin = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: testUser.email, password: testUser.password })
+        .expect(200);
+      const fresh = await request(app.getHttpServer())
+        .post('/auth/2fa/challenge')
+        .send({
+          challengeToken: freshLogin.body.challengeToken,
+          code: regeneration.body.recoveryCodes[0],
+        })
+        .expect(200);
+      expect(fresh.body.accessToken).toBeTruthy();
+
+      const me = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${fresh.body.accessToken}`)
+        .expect(200);
+      expect(me.body.recoveryCodesRemaining).toBe(9);
+    });
+
+    it('never leaks the stored hashes through /auth/me or the admin detail', async () => {
+      const me = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+      expect(JSON.stringify(me.body)).not.toContain('recoveryCodeHashes');
+
+      const detail = await request(app.getHttpServer())
+        .get(`/admin/users/${userId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(JSON.stringify(detail.body)).not.toContain('recoveryCodeHashes');
     });
   });
 });

@@ -6,6 +6,7 @@ import { DomainError } from '../../common/errors/domain.error';
 import { RedisService } from '../../config/redis';
 import { User } from '../../user/entities/user.entity';
 import { UserService } from '../../user/service/user.service';
+import { RECOVERY_CODE_LENGTH, deriveRecoveryCodeHmacKey, hashRecoveryCode } from './recovery-code';
 import { decryptTotpSecret } from './totp-cipher';
 
 /** Wrong codes allowed against one challenge, the valid attempt included. */
@@ -61,6 +62,8 @@ export class TwoFactorChallengeService {
    * does not reject a valid code; the global preset stays untouched. */
   private readonly totp = authenticator.clone({ window: TOTP_WINDOW_STEPS });
 
+  private recoveryCodeHmacKey?: Buffer;
+
   constructor(
     private readonly userService: UserService,
     private readonly configService: ConfigService,
@@ -84,10 +87,11 @@ export class TwoFactorChallengeService {
   }
 
   /**
-   * Settles a pending challenge with a TOTP code.
+   * Settles a pending challenge with a TOTP code or a recovery code.
    *
    * @param {string} token - Plaintext challenge token issued by startChallenge.
-   * @param {string} code - TOTP code from the authenticator app.
+   * @param {string} code - TOTP code from the authenticator app, or a
+   * one-time recovery code.
    * @returns {Promise<string>} userId of the challenge owner, for token minting.
    * @throws {DomainError} INVALID_TWO_FACTOR_CHALLENGE when the challenge is
    * unknown, expired, exhausted, claimed by a concurrent submission, or its
@@ -95,7 +99,7 @@ export class TwoFactorChallengeService {
    * @throws {DomainError} INVALID_TWO_FACTOR_CODE on a wrong code with budget
    * left, and on the attempt that exhausts the budget.
    * @throws {DomainError} TWO_FACTOR_NOT_ENROLLED when the stored secret
-   * cannot be decrypted.
+   * cannot be decrypted and there is no recovery set to fall back to.
    */
   async verifyChallenge(token: string, code: string): Promise<string> {
     const key = this.challengeKey(token);
@@ -105,30 +109,92 @@ export class TwoFactorChallengeService {
       throw DomainError.fromKind('INVALID_TWO_FACTOR_CHALLENGE');
     }
 
-    const user = await this.userService.findById(consumed[0], { includeTwoFactorSecret: true });
-    if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
+    const user = await this.userService.findById(consumed[0], {
+      includeTwoFactorSecret: true,
+      includeRecoveryCodeHashes: true,
+    });
+    // An enabled factor with neither a secret nor a recovery set is a broken
+    // state; like a disabled factor, it kills the challenge instead of
+    // burning budget against nothing.
+    if (
+      !user ||
+      !user.twoFactorEnabled ||
+      (!user.twoFactorSecret && !(user.recoveryCodeHashes ?? []).length)
+    ) {
       await client.del(key);
       throw DomainError.fromKind('INVALID_TWO_FACTOR_CHALLENGE');
     }
 
+    const settledWithTotp = await this.settleWithTotp(user, code);
+    if (!settledWithTotp && code.length !== RECOVERY_CODE_LENGTH) {
+      // Not the recovery-code shape: no settlement query can match, so the
+      // wrong-code error skips the store roundtrip entirely.
+      throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
+    }
+    let consumedRecoveryCode = false;
+    if (!settledWithTotp) {
+      consumedRecoveryCode = await this.settleWithRecoveryCode(user, code);
+      if (!consumedRecoveryCode) {
+        throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
+      }
+    }
+
+    const claimed = (await client.eval(CLAIM_CHALLENGE_SCRIPT, 1, key)) as string | null;
+    if (claimed === null) {
+      if (consumedRecoveryCode) {
+        // Give the burned code back: a concurrent submission already claimed
+        // the challenge, so this code must stay live instead of dying with the
+        // losing submission. A concurrent regenerate could theoretically
+        // re-add a stale-set hash; losing a code permanently to a double
+        // submit is the worse and far more common failure.
+        await this.userService.restoreRecoveryCode(
+          user.id,
+          hashRecoveryCode(code, user.id, this.recoveryCodeKey),
+        );
+      }
+      throw DomainError.fromKind('INVALID_TWO_FACTOR_CHALLENGE');
+    }
+    return user.id;
+  }
+
+  private async settleWithTotp(user: User, code: string): Promise<boolean> {
+    if (!user.twoFactorSecret) {
+      return false;
+    }
     let secret: string;
     try {
       secret = decryptTotpSecret(user.twoFactorSecret, this.configService.getOrThrow<string>('ENCRYPTION_PASSWORD'));
     } catch {
       // An undecryptable ciphertext (e.g. after an ENCRYPTION_PASSWORD
-      // rotation) is not a usable factor.
-      throw DomainError.fromKind('TWO_FACTOR_NOT_ENROLLED');
-    }
-
-    if (this.totp.verify({ token: code, secret })) {
-      const claimed = (await client.eval(CLAIM_CHALLENGE_SCRIPT, 1, key)) as string | null;
-      if (claimed === null) {
-        throw DomainError.fromKind('INVALID_TWO_FACTOR_CHALLENGE');
+      // rotation) leaves the recovery set as the only way in.
+      if (!(user.recoveryCodeHashes ?? []).length) {
+        throw DomainError.fromKind('TWO_FACTOR_NOT_ENROLLED');
       }
-      return user.id;
+      return false;
     }
+    return this.totp.verify({ token: code, secret });
+  }
 
-    throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
+  /**
+   * Consumes the recovery code matching the submission — case-insensitively,
+   * because the code is retyped by hand — through the atomic `$pull`, so a
+   * reused or regenerated code settles nothing.
+   */
+  private async settleWithRecoveryCode(user: User, code: string): Promise<boolean> {
+    if (!(user.recoveryCodeHashes ?? []).length) {
+      return false;
+    }
+    return this.userService.consumeRecoveryCode(
+      user.id,
+      hashRecoveryCode(code, user.id, this.recoveryCodeKey),
+    );
+  }
+
+  private get recoveryCodeKey(): Buffer {
+    this.recoveryCodeHmacKey ??= deriveRecoveryCodeHmacKey(
+      this.configService.getOrThrow<string>('ENCRYPTION_PASSWORD'),
+    );
+    return this.recoveryCodeHmacKey;
   }
 
   private challengeKey(token: string): string {

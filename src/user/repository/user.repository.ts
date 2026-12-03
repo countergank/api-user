@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { ClientSession, Model } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import { DomainError } from '../../common/errors/domain.error';
 import { escapeRegExp, isLocal } from '../../common/utils';
 import { EncodeService } from '../../encode/encode.service';
@@ -92,7 +92,11 @@ export class UserRepository implements OnApplicationBootstrap {
 
   async findById(
     id: string,
-    opts?: { includePassword?: boolean; includeTwoFactorSecret?: boolean },
+    opts?: {
+      includePassword?: boolean;
+      includeTwoFactorSecret?: boolean;
+      includeRecoveryCodeHashes?: boolean;
+    },
   ): Promise<User | null> {
     const query = this.userModel.findById(id);
     if (opts?.includePassword) {
@@ -100,6 +104,9 @@ export class UserRepository implements OnApplicationBootstrap {
     }
     if (opts?.includeTwoFactorSecret) {
       query.select('+twoFactorSecret');
+    }
+    if (opts?.includeRecoveryCodeHashes) {
+      query.select('+recoveryCodeHashes');
     }
     return query.exec();
   }
@@ -234,10 +241,78 @@ export class UserRepository implements OnApplicationBootstrap {
     return this.userModel
       .findByIdAndUpdate(
         id,
-        { $unset: { twoFactorSecret: 1 }, $set: { twoFactorEnabled: false, twoFactorAttempts: 0 } },
+        {
+          $unset: { twoFactorSecret: 1, recoveryCodeHashes: 1 },
+          $set: { twoFactorEnabled: false, twoFactorAttempts: 0 },
+        },
         { new: true },
       )
       .exec();
+  }
+
+  /**
+   * Consumes one recovery code in a single atomic write: the filter requires
+   * the hash to still be present and `$pull` removes it, so a code already
+   * consumed — or invalidated by a regeneration that replaced the array —
+   * matches nothing and returns null. Two concurrent submissions of the same
+   * code cannot both succeed: `findOneAndUpdate` serializes on the document.
+   *
+   * @returns the updated user, or `null` when the code is not consumable.
+   */
+  async consumeRecoveryCode(id: string, hash: string): Promise<User | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        { _id: id, recoveryCodeHashes: hash },
+        { $pull: { recoveryCodeHashes: hash } },
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
+   * Replaces the whole recovery-code set in one write, which invalidates
+   * every previous code by construction.
+   *
+   * @returns the updated user, or `null` when the document does not exist.
+   */
+  async replaceRecoveryCodes(id: string, hashes: string[]): Promise<User | null> {
+    return this.userModel
+      .findByIdAndUpdate(id, { $set: { recoveryCodeHashes: hashes } }, { new: true })
+      .exec();
+  }
+
+  /**
+   * Re-adds a hash after a failed challenge claim: the consuming `$pull`
+   * committed, but a concurrent submission won the challenge, so the code
+   * must stay live. `$addToSet` keeps the set duplicate-free.
+   *
+   * @returns the updated user, or `null` when the document does not exist.
+   */
+  async restoreRecoveryCode(id: string, hash: string): Promise<User | null> {
+    return this.userModel
+      .findByIdAndUpdate(id, { $addToSet: { recoveryCodeHashes: hash } }, { new: true })
+      .exec();
+  }
+
+  /**
+   * Counts the unconsumed recovery codes without loading the hash array: the
+   * aggregation projects the size on the server instead of fetching every
+   * hash to count in memory.
+   *
+   * @returns the remaining count, `0` for a malformed id, or `null` when the
+   * document does not exist.
+   */
+  async countRecoveryCodes(id: string): Promise<number | null> {
+    if (!Types.ObjectId.isValid(id)) {
+      return 0;
+    }
+    const results = await this.userModel
+      .aggregate<{ count: number }>([
+        { $match: { _id: new Types.ObjectId(id) } },
+        { $project: { _id: 0, count: { $size: { $ifNull: ['$recoveryCodeHashes', []] } } } },
+      ])
+      .exec();
+    return results[0]?.count ?? null;
   }
 
   async validatePassword(password: string, hashedPassword: string): Promise<boolean> {

@@ -1,5 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, Length, Matches } from 'class-validator';
+import { IsString, Matches } from 'class-validator';
+
+/** Six TOTP digits, or a ten-character Crockford-base32 recovery code. */
+const CODE_PATTERN = /^(\d{6}|[0-9A-HJKMNP-TV-Z]{10})$/i;
 
 export class ChallengeTwoFactorDTO {
   @ApiProperty({
@@ -11,10 +14,10 @@ export class ChallengeTwoFactorDTO {
 
   @ApiProperty({
     example: '482913',
-    description: 'Código TOTP de 6 dígitos generado por la app autenticadora',
+    description:
+      'Código TOTP de 6 dígitos de la app autenticadora, o un código de recuperación de 10 caracteres',
   })
   @IsString()
-  @Length(6, 6)
-  @Matches(/^\d{6}$/, { message: 'code must be exactly 6 digits' })
+  @Matches(CODE_PATTERN, { message: 'code must be 6 digits or a 10-character recovery code' })
   code: string;
 }

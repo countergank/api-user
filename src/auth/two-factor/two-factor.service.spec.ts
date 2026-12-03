@@ -4,10 +4,13 @@ import { authenticator } from 'otplib';
 import { DomainError } from '../../common/errors/domain.error';
 import { User } from '../../user/entities/user.entity';
 import { UserService } from '../../user/service/user.service';
+import { deriveRecoveryCodeHmacKey, hashRecoveryCode } from './recovery-code';
+import * as recoveryCode from './recovery-code';
 import { TWO_FACTOR_MAX_ATTEMPTS, TwoFactorService } from './two-factor.service';
 import { decryptTotpSecret } from './totp-cipher';
 
 const ENCRYPTION_PASSWORD = 'unit-test-encryption-password';
+const HMAC_KEY = deriveRecoveryCodeHmacKey(ENCRYPTION_PASSWORD);
 
 async function expectDomainError(promise: Promise<unknown>, kind: string): Promise<void> {
   let thrown: unknown;
@@ -28,6 +31,8 @@ describe('TwoFactorService', () => {
     unsetFields: jest.Mock;
     incrementTwoFactorAttempts: jest.Mock;
     purgeTwoFactorEnrollment: jest.Mock;
+    replaceRecoveryCodes: jest.Mock;
+    validatePassword: jest.Mock;
   };
 
   const baseUser = {
@@ -62,6 +67,8 @@ describe('TwoFactorService', () => {
             unsetFields: jest.fn(),
             incrementTwoFactorAttempts: jest.fn(),
             purgeTwoFactorEnrollment: jest.fn(),
+            replaceRecoveryCodes: jest.fn(),
+            validatePassword: jest.fn(),
           },
         },
         {
@@ -144,6 +151,39 @@ describe('TwoFactorService', () => {
       );
     });
 
+    it('generates 10 recovery codes on activation, persisting only their hashes in the same write', async () => {
+      const { secret, persistedSecret } = await enrollAndPersist();
+      const code = authenticator.generate(secret);
+      userService.findById.mockResolvedValue({ ...baseUser, twoFactorSecret: persistedSecret });
+      userService.update.mockClear();
+
+      const result = await service.activate('user-1', code);
+
+      expect(result.recoveryCodes).toHaveLength(10);
+      expect(new Set(result.recoveryCodes).size).toBe(10);
+      for (const recoveryCode of result.recoveryCodes) {
+        expect(recoveryCode).toMatch(/^[0-9A-HJKMNP-TV-Z]{10}$/);
+      }
+      const persisted = userService.update.mock.calls[0][1].recoveryCodeHashes as string[];
+      expect(persisted).toHaveLength(10);
+      for (const recoveryCode of result.recoveryCodes) {
+        expect(persisted).toContain(hashRecoveryCode(recoveryCode, 'user-1', HMAC_KEY));
+      }
+      for (const plaintext of result.recoveryCodes) {
+        expect(persisted).not.toContain(plaintext);
+      }
+    });
+
+    it('returns a fresh recovery set on every activation, never a stale one', async () => {
+      const { secret, persistedSecret } = await enrollAndPersist();
+      userService.findById.mockResolvedValue({ ...baseUser, twoFactorSecret: persistedSecret });
+
+      const first = await service.activate('user-1', authenticator.generate(secret));
+      const second = await service.activate('user-1', authenticator.generate(secret));
+
+      expect(second.recoveryCodes).not.toEqual(first.recoveryCodes);
+    });
+
     it('rejects an invalid code with a single atomic attempt increment', async () => {
       const { secret, persistedSecret } = await enrollAndPersist();
       userService.findById.mockResolvedValue({ ...baseUser, twoFactorSecret: persistedSecret });
@@ -197,6 +237,64 @@ describe('TwoFactorService', () => {
       });
 
       await expectDomainError(service.activate('user-1', '123456'), 'TWO_FACTOR_NOT_ENROLLED');
+    });
+  });
+
+  describe('regenerateRecoveryCodes', () => {
+    const enrolledUser = {
+      ...baseUser,
+      twoFactorEnabled: true,
+      password: 'stored-bcrypt-hash',
+    } as unknown as User;
+
+    beforeEach(() => {
+      userService.findById.mockResolvedValue(enrolledUser);
+      userService.validatePassword.mockResolvedValue(true);
+      userService.replaceRecoveryCodes.mockResolvedValue(enrolledUser);
+    });
+
+    it('returns 10 fresh codes and persists only their hashes in one write', async () => {
+      const codes = await service.regenerateRecoveryCodes('user-1', 'plaintext-password');
+
+      expect(codes).toHaveLength(10);
+      expect(new Set(codes).size).toBe(10);
+      for (const code of codes) {
+        expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{10}$/);
+      }
+      expect(userService.findById).toHaveBeenCalledWith('user-1', { includePassword: true });
+      expect(userService.replaceRecoveryCodes).toHaveBeenCalledTimes(1);
+      expect(userService.replaceRecoveryCodes).toHaveBeenCalledWith(
+        'user-1',
+        codes.map((code) => hashRecoveryCode(code, 'user-1', HMAC_KEY)),
+      );
+      expect(codes.every((code) => /^[0-9A-HJKMNP-TV-Z]{10}$/.test(code))).toBe(true);
+    });
+
+    it('answers TWO_FACTOR_NOT_ENROLLED without a secret comparison when the factor is inactive', async () => {
+      userService.findById.mockResolvedValue(baseUser);
+
+      await expectDomainError(service.regenerateRecoveryCodes('user-1', 'pw'), 'TWO_FACTOR_NOT_ENROLLED');
+
+      expect(userService.validatePassword).not.toHaveBeenCalled();
+      expect(userService.replaceRecoveryCodes).not.toHaveBeenCalled();
+    });
+
+    it('answers INVALID_CREDENTIALS when the current password does not match', async () => {
+      userService.validatePassword.mockResolvedValue(false);
+
+      await expectDomainError(service.regenerateRecoveryCodes('user-1', 'wrong-pass'), 'INVALID_CREDENTIALS');
+
+      expect(userService.replaceRecoveryCodes).not.toHaveBeenCalled();
+    });
+
+    it('validates the password before any code is generated or persisted', async () => {
+      const generateSpy = jest.spyOn(recoveryCode, 'generateRecoveryCodes');
+      userService.validatePassword.mockResolvedValue(false);
+
+      await expectDomainError(service.regenerateRecoveryCodes('user-1', 'wrong-pass'), 'INVALID_CREDENTIALS');
+
+      expect(generateSpy).not.toHaveBeenCalled();
+      expect(userService.replaceRecoveryCodes).not.toHaveBeenCalled();
     });
   });
 });

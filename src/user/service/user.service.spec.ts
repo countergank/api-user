@@ -43,6 +43,7 @@ describe(UserService.name, () => {
     softDelete: jest.fn(),
     findPaginated: jest.fn(),
     findIdsByRole: jest.fn(),
+    restoreRecoveryCode: jest.fn(),
   };
 
   const mockStorage = {
@@ -660,6 +661,33 @@ describe(UserService.name, () => {
         { password: 'hashed-new-password' },
         expect.anything(),
       );
+    });
+  });
+
+  describe(`${UserService.name}.${UserService.prototype.restoreRecoveryCode.name}`, () => {
+    const user = new UserMock();
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+    });
+
+    it('re-adds the given hash once and invalidates the user cache', async () => {
+      jest.spyOn(userRepository, 'restoreRecoveryCode').mockResolvedValue(user);
+
+      await service.restoreRecoveryCode(user.id, 'hash-a');
+
+      expect(userRepository.restoreRecoveryCode).toHaveBeenCalledWith(user.id, 'hash-a');
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith('cache.invalidate.user', {
+        pattern: `cache:user:${user.id}`,
+      });
+    });
+
+    it('throws USER_NOT_FOUND when the document does not exist', async () => {
+      jest.spyOn(userRepository, 'restoreRecoveryCode').mockResolvedValue(null);
+
+      await expect(service.restoreRecoveryCode(user.id, 'hash-a')).rejects.toMatchObject({
+        kind: expect.objectContaining({ kind: 'USER_NOT_FOUND' }),
+      });
     });
   });
 

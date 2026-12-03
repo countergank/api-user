@@ -33,6 +33,7 @@ import { RevertEmailChangeDTO } from './dto/revert-email-change.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { ActiveSessionService } from '../session/active-session.service';
 import { ActiveSessionDTO } from '../session/dto/active-session.dto';
+import { UserService } from '../user/service/user.service';
 import { ProfilePhotoUrlResolver } from '../user/storage/profile-photo-url.resolver';
 import { DomainError } from '../common/errors/domain.error';
 
@@ -44,6 +45,7 @@ export class AuthController {
     private readonly activeSessionService: ActiveSessionService,
     @Inject(I18nService) private i18n: I18nService,
     private readonly avatarUrlResolver: ProfilePhotoUrlResolver,
+    private readonly userService: UserService,
   ) {}
 
   private async t(key: string, lang: string | undefined): Promise<string> {
@@ -226,7 +228,13 @@ export class AuthController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @ApplyMeDoc()
-  me(@CurrentUser() user: User): MeResponseDTO {
-    return MeResponseDTO.of(user, this.avatarUrlResolver.resolve(user.avatarUrl));
+  async me(@CurrentUser() user: User): Promise<MeResponseDTO> {
+    // The hashes are `select: false` and deliberately absent from the cached
+    // user, so the remaining count is resolved fresh from the store, and only
+    // for users whose factor is actually active.
+    const recoveryCodesRemaining = user.twoFactorEnabled
+      ? await this.userService.countRecoveryCodes(user.id)
+      : 0;
+    return MeResponseDTO.of(user, this.avatarUrlResolver.resolve(user.avatarUrl), recoveryCodesRemaining);
   }
 }

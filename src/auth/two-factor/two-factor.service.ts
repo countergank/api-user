@@ -4,6 +4,7 @@ import { authenticator } from 'otplib';
 import { DomainError } from '../../common/errors/domain.error';
 import { User } from '../../user/entities/user.entity';
 import { UserService } from '../../user/service/user.service';
+import { generateRecoveryCodes, hashRecoveryCode, deriveRecoveryCodeHmacKey } from './recovery-code';
 import { decryptTotpSecret, encryptTotpSecret } from './totp-cipher';
 
 /**
@@ -21,11 +22,19 @@ export interface TwoFactorEnrollment {
   otpauthUrl: string;
 }
 
+export interface TwoFactorActivation {
+  twoFactorEnabled: true;
+  /** Plaintext recovery codes, shown exactly once in this response. */
+  recoveryCodes: string[];
+}
+
 @Injectable()
 export class TwoFactorService {
   /** Cloned with a ±1 step window so clock drift between phone and server
    * does not reject a valid code; the global preset stays untouched. */
   private readonly totp = authenticator.clone({ window: TOTP_WINDOW_STEPS });
+
+  private recoveryCodeHmacKey?: Buffer;
 
   constructor(
     private readonly userService: UserService,
@@ -61,8 +70,12 @@ export class TwoFactorService {
    * Confirms the pending secret with a code from the authenticator app. A wrong
    * code burns one attempt; exhausting the budget purges the secret so the
    * enrollment dies instead of being brute-forced.
+   *
+   * A successful activation mints the recovery-code set and persists only its
+   * hashes — the plaintext codes leave the server exclusively through this
+   * response, once.
    */
-  async activate(userId: string, code: string): Promise<void> {
+  async activate(userId: string, code: string): Promise<TwoFactorActivation> {
     const user = await this.userService.findById(userId, { includeTwoFactorSecret: true });
 
     if (!user.twoFactorSecret || (user.twoFactorAttempts ?? 0) >= TWO_FACTOR_MAX_ATTEMPTS) {
@@ -78,11 +91,15 @@ export class TwoFactorService {
       throw DomainError.fromKind('TWO_FACTOR_NOT_ENROLLED');
     }
     if (this.totp.verify({ token: code, secret })) {
+      const recoveryCodes = generateRecoveryCodes();
       await this.userService.update(userId, {
         twoFactorEnabled: true,
         twoFactorAttempts: 0,
+        recoveryCodeHashes: recoveryCodes.map((recoveryCode) =>
+          hashRecoveryCode(recoveryCode, userId, this.recoveryCodeKey),
+        ),
       } as Partial<User>);
-      return;
+      return { twoFactorEnabled: true, recoveryCodes };
     }
 
     const attempts = (user.twoFactorAttempts ?? 0) + 1;
@@ -95,6 +112,39 @@ export class TwoFactorService {
 
     await this.userService.incrementTwoFactorAttempts(userId);
     throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
+  }
+
+  /**
+   * Replaces the whole recovery-code set. The plaintext codes are returned
+   * exactly once; every previous code stops being valid because the stored
+   * hash array is replaced in a single write. Replacing requires an active
+   * factor — there is nothing to recover into otherwise — and the current
+   * password, so a stolen bearer token cannot mint a durable credential.
+   */
+  async regenerateRecoveryCodes(userId: string, currentPassword: string): Promise<string[]> {
+    const user = await this.userService.findById(userId, { includePassword: true });
+
+    // Enrollment state first: a cheap field check must never depend on a
+    // secret comparison.
+    if (!user.twoFactorEnabled) {
+      throw DomainError.fromKind('TWO_FACTOR_NOT_ENROLLED');
+    }
+
+    if (!(await this.userService.validatePassword(currentPassword, user.password))) {
+      throw DomainError.fromKind('INVALID_CREDENTIALS');
+    }
+
+    const recoveryCodes = generateRecoveryCodes();
+    await this.userService.replaceRecoveryCodes(
+      userId,
+      recoveryCodes.map((recoveryCode) => hashRecoveryCode(recoveryCode, userId, this.recoveryCodeKey)),
+    );
+    return recoveryCodes;
+  }
+
+  private get recoveryCodeKey(): Buffer {
+    this.recoveryCodeHmacKey ??= deriveRecoveryCodeHmacKey(this.encryptionPassword);
+    return this.recoveryCodeHmacKey;
   }
 
   private get encryptionPassword(): string {

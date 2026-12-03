@@ -572,6 +572,60 @@ describe(UserRepository.name, () => {
     });
   });
 
+  describe(`${UserRepository.name}.${UserRepository.prototype.countRecoveryCodes.name}`, () => {
+    beforeEach(() => {
+      jest.spyOn(encodeService, 'hash').mockResolvedValue(new HashMock().getMock());
+    });
+
+    it('counts the stored hashes without the document having a legacy field', async () => {
+      const user = await repository.create(new UserMock());
+      await repository.replaceRecoveryCodes(user.id, ['hash-a', 'hash-b', 'hash-c']);
+
+      await expect(repository.countRecoveryCodes(user.id)).resolves.toBe(3);
+    });
+
+    it('counts zero for a user without any recovery code', async () => {
+      const user = await repository.create(new UserMock());
+
+      await expect(repository.countRecoveryCodes(user.id)).resolves.toBe(0);
+    });
+
+    it('returns zero for a malformed id instead of a cast error', async () => {
+      await expect(repository.countRecoveryCodes('not-an-object-id')).resolves.toBe(0);
+    });
+
+    it('returns null when the document does not exist', async () => {
+      await expect(repository.countRecoveryCodes('679a4b15c4b04a1f9e2d3c7b')).resolves.toBeNull();
+    });
+  });
+
+  describe(`${UserRepository.name}.${UserRepository.prototype.restoreRecoveryCode.name}`, () => {
+    beforeEach(() => {
+      jest.spyOn(encodeService, 'hash').mockResolvedValue(new HashMock().getMock());
+    });
+
+    it('re-adds a consumed hash and never duplicates one', async () => {
+      const user = await repository.create(new UserMock());
+      await repository.replaceRecoveryCodes(user.id, ['hash-a', 'hash-b']);
+      await repository.consumeRecoveryCode(user.id, 'hash-a');
+      const afterConsume = await repository.findById(user.id, { includeRecoveryCodeHashes: true });
+      expect(afterConsume.recoveryCodeHashes).toEqual(['hash-b']);
+
+      await repository.restoreRecoveryCode(user.id, 'hash-a');
+      await repository.restoreRecoveryCode(user.id, 'hash-a');
+      const afterSecond = await repository.findById(user.id, { includeRecoveryCodeHashes: true });
+
+      expect(afterSecond.recoveryCodeHashes).toEqual(expect.arrayContaining(['hash-a', 'hash-b']));
+      expect((await repository.countRecoveryCodes(user.id))).toBe(2);
+    });
+
+    it('returns null when the document does not exist', async () => {
+      await expect(
+        repository.restoreRecoveryCode('679a4b15c4b04a1f9e2d3c7b', 'hash-a'),
+      ).resolves.toBeNull();
+    });
+  });
+
   describe(`${UserRepository.name}.${UserRepository.prototype.update.name}`, () => {
     it('should throw DomainError when updating password for non-existent user', async () => {
       await expect(

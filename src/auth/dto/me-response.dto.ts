@@ -62,7 +62,14 @@ export class MeResponseDTO {
   })
   avatarUrl?: string;
 
-  constructor(user: User, avatarUrl?: string) {
+  @ApiProperty({
+    example: 7,
+    description:
+      'Códigos de recuperación del segundo factor aún sin consumir (0 si el segundo factor no está activo)',
+  })
+  recoveryCodesRemaining: number;
+
+  constructor(user: User, avatarUrl?: string, recoveryCodesRemaining = 0) {
     this.id = user.id;
     this.name = user.name;
     this.lastName = user.lastName;
@@ -70,9 +77,10 @@ export class MeResponseDTO {
     this.role = user.role;
     this.permissions = user.permissions;
     this.avatarUrl = avatarUrl ?? user.avatarUrl;
+    this.recoveryCodesRemaining = recoveryCodesRemaining;
   }
 
-  static of(user: User, avatarUrl?: string): MeResponseDTO {
-    return new MeResponseDTO(user, avatarUrl);
+  static of(user: User, avatarUrl?: string, recoveryCodesRemaining?: number): MeResponseDTO {
+    return new MeResponseDTO(user, avatarUrl, recoveryCodesRemaining);
   }
 }

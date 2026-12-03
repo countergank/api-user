@@ -32,6 +32,34 @@ export class ActivateTwoFactorRequest {
 export class ActivateTwoFactorResponse {
   @ApiProperty({ example: true, description: 'Segundo factor habilitado' })
   twoFactorEnabled: boolean;
+
+  @ApiProperty({
+    example: ['A4KB2M7RXY', 'QP3WN9HCE2', 'Z8TFKD4VRS'],
+    description:
+      'Códigos de recuperación de un solo uso (10 en total). Se muestran una única vez: ' +
+      'guárdalos antes de cerrar. Cada código vale por un código TOTP en el challenge del login.',
+    type: [String],
+  })
+  recoveryCodes: string[];
+}
+
+export class RegenerateRecoveryCodesRequest {
+  @ApiProperty({
+    example: 'TestW0rd!x97',
+    description: 'Contraseña actual del usuario: regenerar códigos exige confirmarla',
+  })
+  currentPassword: string;
+}
+
+export class RegenerateRecoveryCodesResponse {
+  @ApiProperty({
+    example: ['A4KB2M7RXY', 'QP3WN9HCE2', 'Z8TFKD4VRS'],
+    description:
+      'Set nuevo de códigos de recuperación de un solo uso (10 en total). Se muestran una única vez: ' +
+      'guárdalos antes de cerrar. Todos los códigos anteriores quedan invalidados.',
+    type: [String],
+  })
+  recoveryCodes: string[];
 }
 
 export class ChallengeTwoFactorRequest {
@@ -41,7 +69,11 @@ export class ChallengeTwoFactorRequest {
   })
   challengeToken: string;
 
-  @ApiProperty({ example: '482913', description: 'Código TOTP de 6 dígitos' })
+  @ApiProperty({
+    example: '482913',
+    description:
+      'Código TOTP de 6 dígitos de la app autenticadora, o un código de recuperación de 10 caracteres',
+  })
   code: string;
 }
 
