@@ -26,7 +26,7 @@ No-objetivos (del issue):
 | T4 | S4 | inline: `POST /auth/2fa/recovery-codes/regenerate` con JwtAuthGuard, audit sin códigos, Swagger decorator + examples | b31c3a6 |
 | T5 | S5 | inline: `recoveryCodesRemaining` en `MeResponseDTO` + conteo fresh desde el store solo para 2FA activo | b31c3a6 |
 | T6 | S6 | inline: e2e completo (21 tests) + examples Swagger + CHANGELOG; sin kinds de error nuevos (reutiliza UA-AUTH-012/013) | b31c3a6 |
-| T7 | Endurecimiento post-review | worker: correcciones de los 10 hallazgos advisory del review nativo (ver sección Review nativo) | pending |
+| T7 | Endurecimiento post-review | worker: correcciones de los 10 hallazgos advisory del review nativo (ver sección Review nativo) | 05b2191 |
 
 Suite-final T7: unit 1242/1242 (95 suites), e2e 391/391 (37 suites), tsc limpio. RED no observado en T7 (implementación precedió a los tests, diseños pre-aprobados — reportado honestamente). Desviaciones menores aprobadas por el padre: una sola carga de usuario en el step-up, claim inline en verifyChallenge, nota de CHANGELOG sobre invalidación de códigos ya emitidos por el cambio de esquema de hash.
 

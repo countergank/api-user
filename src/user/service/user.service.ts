@@ -298,6 +298,21 @@ export class UserService {
   }
 
   /**
+   * Starts a TOTP enrollment through the atomic conditional write; a null
+   * result means the factor became active concurrently, not that the user is
+   * missing (existence was validated by the caller's read).
+   *
+   * @returns the updated user, or `null` when the factor is already active.
+   */
+  async startTwoFactorEnrollment(id: string, encryptedSecret: string): Promise<User | null> {
+    const updated = await this.userRepository.startTwoFactorEnrollment(id, encryptedSecret);
+    if (updated) {
+      this.invalidateUserCache(id);
+    }
+    return updated;
+  }
+
+  /**
    * Consumes one recovery code atomically (filter + `$pull` in a single
    * server-side write), so a reused or regenerated code matches nothing.
    *

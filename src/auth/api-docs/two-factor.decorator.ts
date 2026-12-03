@@ -3,6 +3,7 @@ import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiBody,
+  ApiConflictResponse,
   ApiExtraModels,
   ApiInternalServerErrorResponse,
   ApiOperation,
@@ -41,8 +42,9 @@ export function ApplyEnrollTwoFactorDoc() {
       summary: 'Iniciar enrolamiento del segundo factor (TOTP)',
       description:
         'Genera un secreto TOTP y devuelve la URL otpauth:// para el QR. El secreto se muestra una única vez y ' +
-        'queda cifrado en el servidor. Re-enrolar invalida el secreto anterior. El segundo factor se habilita ' +
-        'recién al confirmarlo con un código en POST /auth/2fa/activate.',
+        'queda cifrado en el servidor. Re-enrolar invalida el secreto anterior pendiente. Rechaza con 409 ' +
+        '(UA-AUTH-015) si el segundo factor ya está activo: hay que darlo de baja antes (#570). El segundo factor ' +
+        'se habilita recién al confirmarlo con un código en POST /auth/2fa/activate.',
     }),
     ApiBearerAuth(),
     ApiExtraModels(EnrollTwoFactorRequest, EnrollTwoFactorResponse),
@@ -50,6 +52,9 @@ export function ApplyEnrollTwoFactorDoc() {
       status: 201,
       description: 'Secreto pendiente de activación generado',
       schema: { $ref: getSchemaPath(EnrollTwoFactorResponse) },
+    }),
+    ApiConflictResponse({
+      description: 'El segundo factor ya está activo para la cuenta (UA-AUTH-015)',
     }),
     ApiUnauthorizedResponse({ description: 'No autenticado o token inválido' }),
     ApiInternalServerErrorResponse({ description: 'Internal Server Error', type: InternalErrorDTO }),

@@ -28,6 +28,7 @@ describe('TwoFactorService', () => {
   let userService: {
     findById: jest.Mock;
     update: jest.Mock;
+    startTwoFactorEnrollment: jest.Mock;
     unsetFields: jest.Mock;
     incrementTwoFactorAttempts: jest.Mock;
     purgeTwoFactorEnrollment: jest.Mock;
@@ -64,6 +65,7 @@ describe('TwoFactorService', () => {
           useValue: {
             findById: jest.fn(),
             update: jest.fn(),
+            startTwoFactorEnrollment: jest.fn(),
             unsetFields: jest.fn(),
             incrementTwoFactorAttempts: jest.fn(),
             purgeTwoFactorEnrollment: jest.fn(),
@@ -88,18 +90,18 @@ describe('TwoFactorService', () => {
   /** Runs enroll and returns what was persisted, replaying it into findById. */
   async function enrollAndPersist(): Promise<{ secret: string; persistedSecret: string }> {
     userService.findById.mockResolvedValue(baseUser);
-    userService.update.mockImplementation(async (_id: string, data: Record<string, unknown>) => ({
+    userService.startTwoFactorEnrollment.mockImplementation(async (_id: string, secret: string) => ({
       ...baseUser,
-      ...data,
+      twoFactorSecret: secret,
     }));
 
     const result = await service.enroll('user-1', 'user@example.com');
-    const persistedSecret = userService.update.mock.calls[0][1].twoFactorSecret as string;
+    const persistedSecret = userService.startTwoFactorEnrollment.mock.calls[0][1] as string;
     return { secret: result.secret, persistedSecret };
   }
 
   describe('enroll', () => {
-    it('returns the base32 secret and otpauth URL, persisting only ciphertext with twoFactorEnabled false', async () => {
+    it('returns the base32 secret and otpauth URL, persisting only ciphertext', async () => {
       const { secret, persistedSecret } = await enrollAndPersist();
 
       expect(secret).toMatch(/^[A-Z2-7]+$/);
@@ -108,31 +110,43 @@ describe('TwoFactorService', () => {
       expect(persistedSecret).not.toBe(secret);
       expect(persistedSecret).toMatch(/^v1:/);
       expect(decryptTotpSecret(persistedSecret, ENCRYPTION_PASSWORD)).toBe(secret);
-      expect(userService.update).toHaveBeenCalledWith(
-        'user-1',
-        expect.objectContaining({ twoFactorEnabled: false, twoFactorAttempts: 0 }),
-      );
+      expect(userService.startTwoFactorEnrollment).toHaveBeenCalledWith('user-1', persistedSecret);
     });
 
     it('invalidates the previous secret when re-enrolling', async () => {
       const first = await enrollAndPersist();
-      userService.update.mockClear();
+      userService.startTwoFactorEnrollment.mockClear();
 
       const second = await enrollAndPersist();
 
       expect(second.secret).not.toBe(first.secret);
-      const persisted = userService.update.mock.calls[0][1].twoFactorSecret as string;
+      const persisted = userService.startTwoFactorEnrollment.mock.calls[0][1] as string;
       expect(decryptTotpSecret(persisted, ENCRYPTION_PASSWORD)).toBe(second.secret);
     });
 
     it('only checks the user exists, without loading the secret', async () => {
       userService.findById.mockResolvedValue(baseUser);
-      userService.update.mockResolvedValue(baseUser);
+      userService.startTwoFactorEnrollment.mockResolvedValue(baseUser);
 
       await service.enroll('user-1', 'user@example.com');
 
       expect(userService.findById).toHaveBeenCalledWith('user-1');
       expect(userService.findById).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects enrolling when the second factor is already active, keeping the secret and the flag intact', async () => {
+      userService.findById.mockResolvedValue({ ...baseUser, twoFactorEnabled: true });
+
+      await expectDomainError(service.enroll('user-1', 'user@example.com'), 'TWO_FACTOR_ALREADY_ACTIVE');
+
+      expect(userService.startTwoFactorEnrollment).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the factor activates concurrently: the atomic write matches nothing', async () => {
+      userService.findById.mockResolvedValue(baseUser);
+      userService.startTwoFactorEnrollment.mockResolvedValue(null);
+
+      await expectDomainError(service.enroll('user-1', 'user@example.com'), 'TWO_FACTOR_ALREADY_ACTIVE');
     });
   });
 

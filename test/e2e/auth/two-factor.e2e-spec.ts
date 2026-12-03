@@ -39,6 +39,37 @@ describe('TwoFactorController (e2e)', () => {
     throw new Error('no wrong code could be derived');
   }
 
+  /**
+   * A fresh user with a verified email. Every state-mutating cycle gets its
+   * own user because, since #574, an activated factor can no longer re-enroll.
+   */
+  async function registerVerifiedUser(): Promise<{
+    email: string;
+    password: string;
+    accessToken: string;
+    userId: string;
+  }> {
+    const unique = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    const user = {
+      email: `tf-${unique}@example.com`,
+      userName: `tfuser-${unique}`,
+      password: 'TestW0rd!x97',
+      name: 'Tf',
+      lastName: 'User',
+    };
+    const response = await request(app.getHttpServer()).post('/auth/register').send(user).expect(201);
+    await request(app.getHttpServer())
+      .post('/auth/verify-email')
+      .send({ token: response.body.verificationToken })
+      .expect(200);
+    return {
+      email: user.email,
+      password: user.password,
+      accessToken: response.body.accessToken,
+      userId: response.body.user.id,
+    };
+  }
+
   beforeAll(async () => {
     app = await createTestApp();
 
@@ -118,18 +149,73 @@ describe('TwoFactorController (e2e)', () => {
     });
   });
 
+  describe('#574 enroll guard on an active factor', () => {
+    // Self-contained: the activated factor belongs to this describe's own
+    // user, so a failure or filter in another describe can never mask the
+    // guard's outcome through shared state.
+    let guardUser: { email: string; password: string; accessToken: string };
+    let secret: string;
+
+    beforeAll(async () => {
+      guardUser = await registerVerifiedUser();
+      const enroll = await request(app.getHttpServer())
+        .post('/auth/2fa/enroll')
+        .set('Authorization', `Bearer ${guardUser.accessToken}`)
+        .expect(201);
+      secret = enroll.body.secret;
+
+      await request(app.getHttpServer())
+        .post('/auth/2fa/activate')
+        .set('Authorization', `Bearer ${guardUser.accessToken}`)
+        .send({ code: authenticator.generate(secret) })
+        .expect(200);
+    });
+
+    it('rejects enrolling with 409 UA-AUTH-015', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/enroll')
+        .set('Authorization', `Bearer ${guardUser.accessToken}`)
+        .expect(409);
+
+      expect(response.body.code).toBe('UA-AUTH-015');
+    });
+
+    it('keeps the factor intact: the original secret still settles the login challenge', async () => {
+      const login = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: guardUser.email, password: guardUser.password })
+        .expect(200);
+      expect(login.body.twoFactorRequired).toBe(true);
+
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/challenge')
+        .send({ challengeToken: login.body.challengeToken, code: authenticator.generate(secret) })
+        .expect(200);
+
+      expect(response.body.accessToken).toBeTruthy();
+    });
+  });
+
   describe('attempt budget', () => {
+    // The main user's factor is already active and cannot re-enroll (#574),
+    // so the purge cycle runs on its own fresh user.
+    let budgetToken: string;
+
+    beforeAll(async () => {
+      ({ accessToken: budgetToken } = await registerVerifiedUser());
+    });
+
     it('purges the enrollment after 5 wrong codes and forces re-enrolling', async () => {
       const enroll = await request(app.getHttpServer())
         .post('/auth/2fa/enroll')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${budgetToken}`)
         .expect(201);
       const secret = enroll.body.secret;
 
       for (let attempt = 0; attempt < 5; attempt++) {
         await request(app.getHttpServer())
           .post('/auth/2fa/activate')
-          .set('Authorization', `Bearer ${accessToken}`)
+          .set('Authorization', `Bearer ${budgetToken}`)
           .send({ code: wrongCodeFor(secret) })
           .expect(401);
       }
@@ -139,28 +225,40 @@ describe('TwoFactorController (e2e)', () => {
       const code = authenticator.generate(secret);
       const response = await request(app.getHttpServer())
         .post('/auth/2fa/activate')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${budgetToken}`)
         .send({ code })
         .expect(400);
 
       expect(response.body.code).toBe('UA-AUTH-012');
+
+      // A purged enrollment is not an active factor: starting a fresh one
+      // still answers 201 (#574 acceptance criterion).
+      await request(app.getHttpServer())
+        .post('/auth/2fa/enroll')
+        .set('Authorization', `Bearer ${budgetToken}`)
+        .expect(201);
     });
   });
 
   describe('secret exposure', () => {
-    // The budget tests above purged the enrollment, so a fresh one is started
-    // here: the document holds a secret again while both endpoints are checked.
+    // A fresh user: the main user's factor is active and cannot re-enroll
+    // (#574). Here the document holds a pending secret again while both
+    // endpoints are checked.
+    let exposureToken: string;
+    let exposureUserId: string;
+
     beforeAll(async () => {
+      ({ accessToken: exposureToken, userId: exposureUserId } = await registerVerifiedUser());
       await request(app.getHttpServer())
         .post('/auth/2fa/enroll')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${exposureToken}`)
         .expect(201);
     });
 
     it('never leaks the secret through /auth/me', async () => {
       const response = await request(app.getHttpServer())
         .get('/auth/me')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${exposureToken}`)
         .expect(200);
 
       expect(JSON.stringify(response.body)).not.toContain('twoFactorSecret');
@@ -168,7 +266,7 @@ describe('TwoFactorController (e2e)', () => {
 
     it('never leaks the secret through the admin user detail', async () => {
       const response = await request(app.getHttpServer())
-        .get(`/admin/users/${userId}`)
+        .get(`/admin/users/${exposureUserId}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
 
@@ -178,17 +276,19 @@ describe('TwoFactorController (e2e)', () => {
 
   describe('#567 login challenge', () => {
     let secret: string;
+    let challengeUser: { email: string; password: string; accessToken: string };
 
     beforeAll(async () => {
+      challengeUser = await registerVerifiedUser();
       const enroll = await request(app.getHttpServer())
         .post('/auth/2fa/enroll')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${challengeUser.accessToken}`)
         .expect(201);
       secret = enroll.body.secret;
 
       await request(app.getHttpServer())
         .post('/auth/2fa/activate')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${challengeUser.accessToken}`)
         .send({ code: authenticator.generate(secret) })
         .expect(200);
     });
@@ -196,7 +296,7 @@ describe('TwoFactorController (e2e)', () => {
     it('login returns a pending challenge instead of tokens (S1, S2)', async () => {
       const response = await request(app.getHttpServer())
         .post('/auth/login')
-        .send({ email: testUser.email, password: testUser.password })
+        .send({ email: challengeUser.email, password: challengeUser.password })
         .expect(200);
 
       expect(response.body.twoFactorRequired).toBe(true);
@@ -210,7 +310,7 @@ describe('TwoFactorController (e2e)', () => {
     it('exchanges the challenge token and a valid TOTP code for tokens, and /auth/me works (S3)', async () => {
       const login = await request(app.getHttpServer())
         .post('/auth/login')
-        .send({ email: testUser.email, password: testUser.password })
+        .send({ email: challengeUser.email, password: challengeUser.password })
         .expect(200);
 
       const response = await request(app.getHttpServer())
@@ -231,7 +331,7 @@ describe('TwoFactorController (e2e)', () => {
     it('rejects a malformed code with 400', async () => {
       const login = await request(app.getHttpServer())
         .post('/auth/login')
-        .send({ email: testUser.email, password: testUser.password })
+        .send({ email: challengeUser.email, password: challengeUser.password })
         .expect(200);
 
       await request(app.getHttpServer())
@@ -252,7 +352,7 @@ describe('TwoFactorController (e2e)', () => {
     it('kills the challenge after 5 wrong codes: even the correct code is then rejected (S4)', async () => {
       const login = await request(app.getHttpServer())
         .post('/auth/login')
-        .send({ email: testUser.email, password: testUser.password })
+        .send({ email: challengeUser.email, password: challengeUser.password })
         .expect(200);
       const challengeToken = login.body.challengeToken;
 
@@ -303,20 +403,22 @@ describe('TwoFactorController (e2e)', () => {
 
   describe('#568 recovery codes', () => {
     let recoveryCodes: string[];
+    let recoveryUser: { email: string; password: string; accessToken: string; userId: string };
 
     /**
      * A fresh enrollment closes over the activation that mints the recovery
      * set: the codes leave the server exactly once, in this response.
      */
     beforeAll(async () => {
+      recoveryUser = await registerVerifiedUser();
       const enroll = await request(app.getHttpServer())
         .post('/auth/2fa/enroll')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${recoveryUser.accessToken}`)
         .expect(201);
 
       const activation = await request(app.getHttpServer())
         .post('/auth/2fa/activate')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${recoveryUser.accessToken}`)
         .send({ code: authenticator.generate(enroll.body.secret) })
         .expect(200);
 
@@ -334,7 +436,7 @@ describe('TwoFactorController (e2e)', () => {
     it('counts the remaining codes through /auth/me (S5)', async () => {
       const response = await request(app.getHttpServer())
         .get('/auth/me')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${recoveryUser.accessToken}`)
         .expect(200);
 
       expect(response.body.recoveryCodesRemaining).toBe(10);
@@ -343,7 +445,7 @@ describe('TwoFactorController (e2e)', () => {
     it('settles a pending challenge with a recovery code, consuming it (S2)', async () => {
       const login = await request(app.getHttpServer())
         .post('/auth/login')
-        .send({ email: testUser.email, password: testUser.password })
+        .send({ email: recoveryUser.email, password: recoveryUser.password })
         .expect(200);
 
       const response = await request(app.getHttpServer())
@@ -364,7 +466,7 @@ describe('TwoFactorController (e2e)', () => {
     it('rejects the reuse of an already consumed code (S3)', async () => {
       const login = await request(app.getHttpServer())
         .post('/auth/login')
-        .send({ email: testUser.email, password: testUser.password })
+        .send({ email: recoveryUser.email, password: recoveryUser.password })
         .expect(200);
 
       const response = await request(app.getHttpServer())
@@ -382,7 +484,7 @@ describe('TwoFactorController (e2e)', () => {
     it('rejects regeneration without the current password with 400', async () => {
       await request(app.getHttpServer())
         .post('/auth/2fa/recovery-codes/regenerate')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${recoveryUser.accessToken}`)
         .send({})
         .expect(400);
     });
@@ -390,7 +492,7 @@ describe('TwoFactorController (e2e)', () => {
     it('rejects regeneration with a wrong password with 401 UA-AUTH-002', async () => {
       const response = await request(app.getHttpServer())
         .post('/auth/2fa/recovery-codes/regenerate')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${recoveryUser.accessToken}`)
         .send({ currentPassword: 'wrong-password' })
         .expect(401);
 
@@ -423,8 +525,8 @@ describe('TwoFactorController (e2e)', () => {
     it('regenerates the set and invalidates every previous code (S4, S6)', async () => {
       const regeneration = await request(app.getHttpServer())
         .post('/auth/2fa/recovery-codes/regenerate')
-        .set('Authorization', `Bearer ${accessToken}`)
-        .send({ currentPassword: testUser.password })
+        .set('Authorization', `Bearer ${recoveryUser.accessToken}`)
+        .send({ currentPassword: recoveryUser.password })
         .expect(200);
 
       expect(regeneration.body.recoveryCodes).toHaveLength(10);
@@ -436,7 +538,7 @@ describe('TwoFactorController (e2e)', () => {
 
       const login = await request(app.getHttpServer())
         .post('/auth/login')
-        .send({ email: testUser.email, password: testUser.password })
+        .send({ email: recoveryUser.email, password: recoveryUser.password })
         .expect(200);
 
       const stale = await request(app.getHttpServer())
@@ -447,7 +549,7 @@ describe('TwoFactorController (e2e)', () => {
 
       const freshLogin = await request(app.getHttpServer())
         .post('/auth/login')
-        .send({ email: testUser.email, password: testUser.password })
+        .send({ email: recoveryUser.email, password: recoveryUser.password })
         .expect(200);
       const fresh = await request(app.getHttpServer())
         .post('/auth/2fa/challenge')
@@ -468,12 +570,12 @@ describe('TwoFactorController (e2e)', () => {
     it('never leaks the stored hashes through /auth/me or the admin detail', async () => {
       const me = await request(app.getHttpServer())
         .get('/auth/me')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${recoveryUser.accessToken}`)
         .expect(200);
       expect(JSON.stringify(me.body)).not.toContain('recoveryCodeHashes');
 
       const detail = await request(app.getHttpServer())
-        .get(`/admin/users/${userId}`)
+        .get(`/admin/users/${recoveryUser.userId}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
       expect(JSON.stringify(detail.body)).not.toContain('recoveryCodeHashes');

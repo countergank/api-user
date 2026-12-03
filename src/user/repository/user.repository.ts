@@ -251,6 +251,25 @@ export class UserRepository implements OnApplicationBootstrap {
   }
 
   /**
+   * Starts (or restarts) a TOTP enrollment in one atomic write: the filter
+   * requires the factor to be disabled, so a concurrent activate that flips
+   * the flag between the caller's read and this write matches nothing and
+   * returns null instead of clobbering the active secret (#574).
+   *
+   * @returns the updated user, or `null` when the document does not exist or
+   * the factor is already active.
+   */
+  async startTwoFactorEnrollment(id: string, encryptedSecret: string): Promise<User | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        { _id: id, twoFactorEnabled: { $ne: true } },
+        { $set: { twoFactorSecret: encryptedSecret, twoFactorEnabled: false, twoFactorAttempts: 0 } },
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
    * Consumes one recovery code in a single atomic write: the filter requires
    * the hash to still be present and `$pull` removes it, so a code already
    * consumed — or invalidated by a regeneration that replaced the array —
