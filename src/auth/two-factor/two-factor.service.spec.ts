@@ -7,7 +7,7 @@ import { UserService } from '../../user/service/user.service';
 import { deriveRecoveryCodeHmacKey, hashRecoveryCode } from './recovery-code';
 import * as recoveryCode from './recovery-code';
 import { TWO_FACTOR_MAX_ATTEMPTS, TwoFactorService } from './two-factor.service';
-import { decryptTotpSecret } from './totp-cipher';
+import { decryptTotpSecret, encryptTotpSecret } from './totp-cipher';
 
 const ENCRYPTION_PASSWORD = 'unit-test-encryption-password';
 const HMAC_KEY = deriveRecoveryCodeHmacKey(ENCRYPTION_PASSWORD);
@@ -33,6 +33,7 @@ describe('TwoFactorService', () => {
     incrementTwoFactorAttempts: jest.Mock;
     purgeTwoFactorEnrollment: jest.Mock;
     replaceRecoveryCodes: jest.Mock;
+    consumeRecoveryCode: jest.Mock;
     validatePassword: jest.Mock;
   };
 
@@ -70,6 +71,7 @@ describe('TwoFactorService', () => {
             incrementTwoFactorAttempts: jest.fn(),
             purgeTwoFactorEnrollment: jest.fn(),
             replaceRecoveryCodes: jest.fn(),
+            consumeRecoveryCode: jest.fn(),
             validatePassword: jest.fn(),
           },
         },
@@ -309,6 +311,132 @@ describe('TwoFactorService', () => {
 
       expect(generateSpy).not.toHaveBeenCalled();
       expect(userService.replaceRecoveryCodes).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('disable', () => {
+    const secret = authenticator.generateSecret();
+    const recoveryCode = 'A4KB2M7RXY';
+    const enrolledUser = {
+      ...baseUser,
+      twoFactorEnabled: true,
+      twoFactorSecret: encryptTotpSecret(secret, ENCRYPTION_PASSWORD),
+      password: 'stored-bcrypt-hash',
+      recoveryCodeHashes: [hashRecoveryCode(recoveryCode, 'user-1', HMAC_KEY)],
+    } as unknown as User;
+
+    beforeEach(() => {
+      userService.findById.mockResolvedValue(enrolledUser);
+      userService.validatePassword.mockResolvedValue(true);
+      userService.purgeTwoFactorEnrollment.mockResolvedValue({
+        ...enrolledUser,
+        twoFactorEnabled: false,
+      });
+      userService.consumeRecoveryCode.mockResolvedValue(true);
+    });
+
+    it('purges the whole factor when the password and a TOTP code both match', async () => {
+      const result = await service.disable('user-1', 'plaintext-password', authenticator.generate(secret));
+
+      expect(result).toEqual({ twoFactorEnabled: false });
+      expect(userService.findById).toHaveBeenCalledWith('user-1', {
+        includePassword: true,
+        includeTwoFactorSecret: true,
+        includeRecoveryCodeHashes: true,
+      });
+      expect(userService.purgeTwoFactorEnrollment).toHaveBeenCalledTimes(1);
+      expect(userService.purgeTwoFactorEnrollment).toHaveBeenCalledWith('user-1');
+      expect(userService.consumeRecoveryCode).not.toHaveBeenCalled();
+      expect(userService.incrementTwoFactorAttempts).not.toHaveBeenCalled();
+    });
+
+    it('purges when the second factor is a recovery code, without a separate consume write', async () => {
+      await service.disable('user-1', 'plaintext-password', recoveryCode.toLowerCase());
+
+      expect(userService.purgeTwoFactorEnrollment).toHaveBeenCalledWith('user-1');
+      expect(userService.consumeRecoveryCode).not.toHaveBeenCalled();
+    });
+
+    it('rejects a wrong password without touching the factor', async () => {
+      userService.validatePassword.mockResolvedValue(false);
+
+      await expectDomainError(
+        service.disable('user-1', 'wrong-pass', authenticator.generate(secret)),
+        'INVALID_CREDENTIALS',
+      );
+
+      expect(userService.purgeTwoFactorEnrollment).not.toHaveBeenCalled();
+      expect(userService.consumeRecoveryCode).not.toHaveBeenCalled();
+      expect(userService.incrementTwoFactorAttempts).not.toHaveBeenCalled();
+    });
+
+    it('rejects a wrong TOTP code without purging, so guesses can never disable the factor', async () => {
+      await expectDomainError(
+        service.disable('user-1', 'plaintext-password', wrongCodeFor(secret)),
+        'INVALID_TWO_FACTOR_CODE',
+      );
+
+      expect(userService.purgeTwoFactorEnrollment).not.toHaveBeenCalled();
+      expect(userService.consumeRecoveryCode).not.toHaveBeenCalled();
+      expect(userService.incrementTwoFactorAttempts).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown recovery code without purging', async () => {
+      await expectDomainError(
+        service.disable('user-1', 'plaintext-password', 'ZZZZZZZZZZ'),
+        'INVALID_TWO_FACTOR_CODE',
+      );
+
+      expect(userService.purgeTwoFactorEnrollment).not.toHaveBeenCalled();
+      expect(userService.consumeRecoveryCode).not.toHaveBeenCalled();
+    });
+
+    it('rejects a recovery code that belongs to another account', async () => {
+      userService.findById.mockResolvedValue({
+        ...enrolledUser,
+        recoveryCodeHashes: [hashRecoveryCode(recoveryCode, 'user-2', HMAC_KEY)],
+      } as unknown as User);
+
+      await expectDomainError(service.disable('user-1', 'plaintext-password', recoveryCode), 'INVALID_TWO_FACTOR_CODE');
+
+      expect(userService.purgeTwoFactorEnrollment).not.toHaveBeenCalled();
+    });
+
+    it('warns when an active factor has an undecryptable secret and no recovery codes left (#570 review R3)', async () => {
+      const loggerSpy = jest
+        .spyOn((service as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn')
+        .mockImplementation(() => undefined);
+      userService.findById.mockResolvedValue({
+        ...enrolledUser,
+        twoFactorSecret: 'v1:garbage',
+        recoveryCodeHashes: [],
+      } as unknown as User);
+
+      await expectDomainError(service.disable('user-1', 'plaintext-password', '123456'), 'INVALID_TWO_FACTOR_CODE');
+
+      expect(loggerSpy).toHaveBeenCalledWith(expect.stringContaining('user-1'));
+      expect(userService.purgeTwoFactorEnrollment).not.toHaveBeenCalled();
+      loggerSpy.mockRestore();
+    });
+
+    it('stays silent when the factor still has a usable path to a proof', async () => {
+      const loggerSpy = jest
+        .spyOn((service as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn')
+        .mockImplementation(() => undefined);
+
+      await expectDomainError(service.disable('user-1', 'plaintext-password', wrongCodeFor(secret)), 'INVALID_TWO_FACTOR_CODE');
+
+      expect(loggerSpy).not.toHaveBeenCalled();
+      loggerSpy.mockRestore();
+    });
+
+    it('answers TWO_FACTOR_NOT_ENROLLED without a password comparison when the factor is inactive', async () => {
+      userService.findById.mockResolvedValue({ ...baseUser, password: 'stored-bcrypt-hash' } as unknown as User);
+
+      await expectDomainError(service.disable('user-1', 'plaintext-password', '123456'), 'TWO_FACTOR_NOT_ENROLLED');
+
+      expect(userService.validatePassword).not.toHaveBeenCalled();
+      expect(userService.purgeTwoFactorEnrollment).not.toHaveBeenCalled();
     });
   });
 });

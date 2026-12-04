@@ -305,4 +305,35 @@ describe(EmailListener.name, () => {
       );
     });
   });
+
+  describe('handleTwoFactorDisabled', () => {
+    it('sends the two-factor-disabled notice with the user name and the request language (#570 S3)', async () => {
+      await listener.handleTwoFactorDisabled({
+        userId: 'user-1',
+        email: 'user@example.com',
+        name: 'John',
+        lang: 'en',
+      });
+
+      expect(mockEmailService.sendBySlug).toHaveBeenCalledWith(
+        'two-factor-disabled',
+        'user@example.com',
+        { userName: 'John' },
+        'en',
+      );
+    });
+
+    it('swallows a send failure after logging it, so the disable action never depends on the mailer (#570 S3)', async () => {
+      const loggerSpy = jest
+        .spyOn((listener as unknown as { logger: { error: (m: string) => void } }).logger, 'error')
+        .mockImplementation(() => undefined);
+      mockEmailService.sendBySlug.mockRejectedValueOnce(new Error('smtp down'));
+
+      await expect(
+        listener.handleTwoFactorDisabled({ userId: 'user-1', email: 'user@example.com', name: 'John' }),
+      ).resolves.toBeUndefined();
+
+      expect(loggerSpy).toHaveBeenCalledWith(expect.stringContaining('user-1'));
+    });
+  });
 });

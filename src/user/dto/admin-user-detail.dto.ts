@@ -19,7 +19,8 @@ import { AdminUserDTO } from './admin-user.dto';
  *   emailVerified: true,
  *   hasPendingEmailChange: false,
  *   hasPendingPasswordReset: false,
- *   permissions: ['user:read']
+ *   permissions: ['user:read'],
+ *   twoFactorEnabled: true
  * }
  */
 export class AdminUserDetailDTO extends AdminUserDTO {
@@ -31,9 +32,16 @@ export class AdminUserDetailDTO extends AdminUserDTO {
   })
   permissions: string[];
 
+  @ApiProperty({
+    example: true,
+    description: 'Indica si el segundo factor está activo para el usuario',
+  })
+  twoFactorEnabled: boolean;
+
   constructor(user: User, permissions: string[], avatarUrl?: string) {
     super(user, avatarUrl);
     this.permissions = permissions;
+    this.twoFactorEnabled = user.twoFactorEnabled === true;
   }
 
   // Named differently from the base `of` (issue #548): the detail adds

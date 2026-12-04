@@ -1,5 +1,6 @@
 import { Reflector } from '@nestjs/core';
 import {
+  ThrottlerGuard,
   ThrottlerModuleOptions,
   ThrottlerStorage,
 } from '@nestjs/throttler';
@@ -52,6 +53,8 @@ describe('DynamicThrottlerGuard', () => {
         FORGOT_PASSWORD_THROTTLE_TTL: 300,
         TWO_FACTOR_CHALLENGE_THROTTLE_LIMIT: 10,
         TWO_FACTOR_CHALLENGE_THROTTLE_TTL: 60,
+        TWO_FACTOR_DISABLE_THROTTLE_LIMIT: 5,
+        TWO_FACTOR_DISABLE_THROTTLE_TTL: 60,
       };
       return values[key];
     });
@@ -69,5 +72,138 @@ describe('DynamicThrottlerGuard', () => {
     expect(mockParameterService.get).toHaveBeenCalledWith('FORGOT_PASSWORD_THROTTLE_TTL');
     expect(mockParameterService.get).toHaveBeenCalledWith('TWO_FACTOR_CHALLENGE_THROTTLE_LIMIT');
     expect(mockParameterService.get).toHaveBeenCalledWith('TWO_FACTOR_CHALLENGE_THROTTLE_TTL');
+    expect(mockParameterService.get).toHaveBeenCalledWith('TWO_FACTOR_DISABLE_THROTTLE_LIMIT');
+    expect(mockParameterService.get).toHaveBeenCalledWith('TWO_FACTOR_DISABLE_THROTTLE_TTL');
   });
+
+  it('matches the route budget case-insensitively, so /auth/2fa/DISABLE cannot dodge it (#570 review R1)', async () => {
+    mockParameterService.get.mockImplementation(async (key: string) => {
+      const values: Record<string, number> = {
+        THROTTLE_LIMIT: 20,
+        THROTTLE_TTL: 30,
+        TWO_FACTOR_DISABLE_THROTTLE_LIMIT: 5,
+        TWO_FACTOR_DISABLE_THROTTLE_TTL: 60,
+      };
+      return values[key];
+    });
+
+    type Handler = (context: unknown, limit: number, ttl: number) => Promise<boolean>;
+    const baseProto = Object.getPrototypeOf(DynamicThrottlerGuard.prototype) as unknown as { handleRequest: Handler };
+    const superSpy = jest.spyOn(baseProto, 'handleRequest').mockResolvedValue(true);
+
+    await createGuard();
+    const handler = (guard as unknown as { handleRequest: Handler }).handleRequest.bind(guard);
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => ({ url: '/auth/2fa/DISABLE', ip: '127.0.0.1' }),
+        getResponse: () => ({}),
+      }),
+    };
+
+    await handler(context, 20, 30);
+
+    const [, calledLimit, calledTtl] = superSpy.mock.calls[0];
+    expect(calledLimit).toBe(5);
+    expect(calledTtl).toBe(60);
+    superSpy.mockRestore();
+  });
+
+  it('keeps the disable budget when the query string echoes another route (#570 review R1)', async () => {
+    mockParameterService.get.mockImplementation(async (key: string) => {
+      const values: Record<string, number> = {
+        THROTTLE_LIMIT: 20,
+        THROTTLE_TTL: 30,
+        TWO_FACTOR_DISABLE_THROTTLE_LIMIT: 5,
+        TWO_FACTOR_DISABLE_THROTTLE_TTL: 60,
+      };
+      return values[key];
+    });
+
+    type Handler = (context: unknown, limit: number, ttl: number) => Promise<boolean>;
+    const baseProto = Object.getPrototypeOf(DynamicThrottlerGuard.prototype) as unknown as { handleRequest: Handler };
+    const superSpy = jest.spyOn(baseProto, 'handleRequest').mockResolvedValue(true);
+
+    await createGuard();
+    const handler = (guard as unknown as { handleRequest: Handler }).handleRequest.bind(guard);
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => ({ url: '/auth/2fa/disable?next=/auth/2fa/challenge', ip: '127.0.0.1' }),
+        getResponse: () => ({}),
+      }),
+    };
+
+    await handler(context, 20, 30);
+
+    const [, calledLimit, calledTtl] = superSpy.mock.calls[0];
+    expect(calledLimit).toBe(5);
+    expect(calledTtl).toBe(60);
+    superSpy.mockRestore();
+  });
+
+  it('keeps the disable budget for the trailing-slash spelling of the route (#570 review R3)', async () => {
+    mockParameterService.get.mockImplementation(async (key: string) => {
+      const values: Record<string, number> = {
+        THROTTLE_LIMIT: 20,
+        THROTTLE_TTL: 30,
+        TWO_FACTOR_DISABLE_THROTTLE_LIMIT: 5,
+        TWO_FACTOR_DISABLE_THROTTLE_TTL: 60,
+      };
+      return values[key];
+    });
+
+    type Handler = (context: unknown, limit: number, ttl: number) => Promise<boolean>;
+    const baseProto = Object.getPrototypeOf(DynamicThrottlerGuard.prototype) as unknown as { handleRequest: Handler };
+    const superSpy = jest.spyOn(baseProto, 'handleRequest').mockResolvedValue(true);
+
+    await createGuard();
+    const handler = (guard as unknown as { handleRequest: Handler }).handleRequest.bind(guard);
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => ({ url: '/auth/2fa/disable/', ip: '127.0.0.1' }),
+        getResponse: () => ({}),
+      }),
+    };
+
+    await handler(context, 20, 30);
+
+    const [, calledLimit, calledTtl] = superSpy.mock.calls[0];
+    expect(calledLimit).toBe(5);
+    expect(calledTtl).toBe(60);
+    superSpy.mockRestore();
+  });
+
+  it('should give /auth/2fa/disable its own budget instead of the generic one (#570 review R3)', async () => {
+    mockParameterService.get.mockImplementation(async (key: string) => {
+      const values: Record<string, number> = {
+        THROTTLE_LIMIT: 20,
+        THROTTLE_TTL: 30,
+        TWO_FACTOR_DISABLE_THROTTLE_LIMIT: 5,
+        TWO_FACTOR_DISABLE_THROTTLE_TTL: 60,
+      };
+      return values[key];
+    });
+
+    type Handler = (context: unknown, limit: number, ttl: number) => Promise<boolean>;
+    const baseProto = Object.getPrototypeOf(DynamicThrottlerGuard.prototype) as unknown as { handleRequest: Handler };
+    const superSpy = jest.spyOn(baseProto, 'handleRequest').mockResolvedValue(true);
+
+    await createGuard();
+    const handler = (guard as unknown as { handleRequest: Handler }).handleRequest.bind(guard);
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => ({ url: '/auth/2fa/disable', ip: '127.0.0.1' }),
+        getResponse: () => ({}),
+      }),
+    };
+
+    await handler(context, 20, 30);
+
+    expect(superSpy).toHaveBeenCalledTimes(1);
+    const [calledContext, calledLimit, calledTtl] = superSpy.mock.calls[0];
+    expect(calledContext).toBe(context);
+    expect(calledLimit).toBe(5);
+    expect(calledTtl).toBe(60);
+    superSpy.mockRestore();
+  });
+
 });

@@ -23,6 +23,11 @@ interface DefaultTemplate {
   variables: string[];
 }
 
+/**
+ * Seed definitions. `subject` is the Spanish fallback only: for any other
+ * language, and whenever the i18n key `email.<slug_with_underscores>_subject`
+ * resolves, that translation wins (see `resolve`).
+ */
 const DEFAULT_TEMPLATES: DefaultTemplate[] = [
   {
     slug: 'welcome',
@@ -93,6 +98,13 @@ const DEFAULT_TEMPLATES: DefaultTemplate[] = [
     subject: 'El cambio de email pendiente fue cancelado',
     contentFile: 'email-change-canceled.html',
     variables: ['userName', 'canceledEmail'],
+  },
+  {
+    slug: 'two-factor-disabled',
+    name: 'Two-Factor Disabled Notice',
+    subject: 'El segundo factor de tu cuenta fue desactivado',
+    contentFile: 'two-factor-disabled.html',
+    variables: ['userName'],
   },
 ];
 

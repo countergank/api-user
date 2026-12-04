@@ -330,6 +330,22 @@ describe(EmailTemplateService.name, () => {
       await expectDomainError(service.resolve('welcome', 'en'), 'TEMPLATE_FILE_NOT_FOUND');
     });
 
+    it('resolves the two-factor notice subject from i18n and keeps the seed as the fallback (#570 review R2-001)', async () => {
+      mockRepository.findBySlug.mockResolvedValue(null);
+      mockedFs.existsSync.mockReturnValue(true);
+      mockedFs.readFileSync.mockReturnValue('<p>2fa</p>');
+      mockI18nService.translate.mockResolvedValue('The second factor of your account was disabled');
+
+      await expect(service.resolve('two-factor-disabled', 'en')).resolves.toEqual(
+        expect.objectContaining({ subject: 'The second factor of your account was disabled' }),
+      );
+
+      mockI18nService.translate.mockResolvedValue('');
+      await expect(service.resolve('two-factor-disabled')).resolves.toEqual(
+        expect.objectContaining({ subject: 'El segundo factor de tu cuenta fue desactivado' }),
+      );
+    });
+
     it('should build a default template when no DB template but a default definition exists', async () => {
       mockRepository.findBySlug.mockResolvedValue(null);
       const html = '<h1>Welcome</h1>';
@@ -425,7 +441,7 @@ describe(EmailTemplateService.name, () => {
   });
 
   describe('seedDefaults', () => {
-    it('should create missing default templates, including the four email-change ones (COU-263)', async () => {
+    it('should create missing default templates, including the four email-change ones (COU-263) and the two-factor notice (#570)', async () => {
       mockRepository.existsBySlug.mockResolvedValue(false);
       const html = '<h1>Default</h1>';
       mockedFs.existsSync.mockReturnValue(true);
@@ -433,8 +449,11 @@ describe(EmailTemplateService.name, () => {
 
       await service.seedDefaults();
 
-      expect(mockRepository.create).toHaveBeenCalledTimes(10);
+      expect(mockRepository.create).toHaveBeenCalledTimes(11);
       expect(mockRepository.create).toHaveBeenCalledWith(expect.objectContaining({ slug: 'welcome', content: html }));
+      expect(mockRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ slug: 'two-factor-disabled', content: html }),
+      );
       expect(mockRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({ slug: 'email-change-code', content: html }),
       );

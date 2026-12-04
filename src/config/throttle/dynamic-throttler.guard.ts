@@ -56,6 +56,10 @@ export class DynamicThrottlerGuard extends ThrottlerGuard {
       limit: Number(await this.parameterService.get('TWO_FACTOR_CHALLENGE_THROTTLE_LIMIT')),
       ttl: Number(await this.parameterService.get('TWO_FACTOR_CHALLENGE_THROTTLE_TTL')),
     });
+    this.configMap.set('two-factor-disable', {
+      limit: Number(await this.parameterService.get('TWO_FACTOR_DISABLE_THROTTLE_LIMIT')),
+      ttl: Number(await this.parameterService.get('TWO_FACTOR_DISABLE_THROTTLE_TTL')),
+    });
   }
 
   async handleRequest(
@@ -67,17 +71,27 @@ export class DynamicThrottlerGuard extends ThrottlerGuard {
     generateKey: ThrottlerGenerateKeyFunction,
   ): Promise<boolean> {
     const { req } = this.getRequestResponse(context);
-    const url: string = req?.url || '';
+    // Only the pathname is classified, and only after dropping the query string
+    // and any trailing slash: Nest treats `/auth/2fa/disable/` as the same
+    // route, so an un-normalized spelling must not pick the generic budget
+    // (#570 review R1/R3). Lowercase keeps it aligned with Nest's
+    // case-insensitive routing.
+    const pathname: string =
+      ((req?.url as string) || '').split('?')[0].toLowerCase().replace(/\/+$/, '') || '/';
 
     let routeKey = 'global';
-    if (url.includes('/auth/login')) {
-      routeKey = 'login';
-    } else if (url.includes('/auth/register')) {
-      routeKey = 'register';
-    } else if (url.includes('/auth/forgot-password')) {
-      routeKey = 'forgot-password';
-    } else if (url.includes('/auth/2fa/challenge')) {
+    if (pathname === '/auth/2fa/disable') {
+      // The disable route verifies a 6-digit code too, so it needs its own
+      // budget instead of the generic one (#570 review R3).
+      routeKey = 'two-factor-disable';
+    } else if (pathname === '/auth/2fa/challenge') {
       routeKey = 'two-factor-challenge';
+    } else if (pathname.startsWith('/auth/login')) {
+      routeKey = 'login';
+    } else if (pathname.startsWith('/auth/register')) {
+      routeKey = 'register';
+    } else if (pathname.startsWith('/auth/forgot-password')) {
+      routeKey = 'forgot-password';
     }
 
     const config = this.configMap.get(routeKey);
