@@ -214,7 +214,9 @@ export class EmailListener {
         payload.lang,
       );
     } catch (error) {
-      this.logger.error(`Failed to send two-factor disabled email to ${payload.email}: ${(error as Error).message}`);
+      this.logger.error(
+        `Failed to send two-factor disabled email to ${payload.email} for user ${payload.userId}: ${(error as Error).message}`,
+      );
     }
   }
 

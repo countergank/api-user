@@ -229,8 +229,8 @@ describe('ParameterRegistry', () => {
   });
 
   describe('PARAMETER_DEFINITIONS', () => {
-    it('should have 16 entries (14 + the two-factor challenge throttle pair)', () => {
-      expect(PARAMETER_DEFINITIONS).toHaveLength(16);
+    it('should have 18 entries (14 + the two-factor challenge and disable throttle pairs)', () => {
+      expect(PARAMETER_DEFINITIONS).toHaveLength(18);
     });
 
     it('should contain all required parameter keys', () => {
@@ -253,6 +253,8 @@ describe('ParameterRegistry', () => {
           'FORGOT_PASSWORD_THROTTLE_TTL',
           'TWO_FACTOR_CHALLENGE_THROTTLE_LIMIT',
           'TWO_FACTOR_CHALLENGE_THROTTLE_TTL',
+          'TWO_FACTOR_DISABLE_THROTTLE_LIMIT',
+          'TWO_FACTOR_DISABLE_THROTTLE_TTL',
         ].sort(),
       );
     });
@@ -280,6 +282,8 @@ describe('ParameterRegistry', () => {
           'FORGOT_PASSWORD_THROTTLE_TTL',
           'TWO_FACTOR_CHALLENGE_THROTTLE_LIMIT',
           'TWO_FACTOR_CHALLENGE_THROTTLE_TTL',
+          'TWO_FACTOR_DISABLE_THROTTLE_LIMIT',
+          'TWO_FACTOR_DISABLE_THROTTLE_TTL',
         ].sort(),
       );
     });
@@ -304,6 +308,8 @@ describe('ParameterRegistry', () => {
           'FORGOT_PASSWORD_THROTTLE_TTL',
           'TWO_FACTOR_CHALLENGE_THROTTLE_LIMIT',
           'TWO_FACTOR_CHALLENGE_THROTTLE_TTL',
+          'TWO_FACTOR_DISABLE_THROTTLE_LIMIT',
+          'TWO_FACTOR_DISABLE_THROTTLE_TTL',
         ].sort(),
       );
     });

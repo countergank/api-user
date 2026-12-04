@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { authenticator } from 'otplib';
 import { DomainError } from '../../common/errors/domain.error';
@@ -39,6 +39,8 @@ export interface TwoFactorDisable {
 
 @Injectable()
 export class TwoFactorService {
+  private readonly logger = new Logger(TwoFactorService.name);
+
   /** Cloned with a ±1 step window so clock drift between phone and server
    * does not reject a valid code; the global preset stays untouched. */
   private readonly totp = authenticator.clone({ window: TOTP_WINDOW_STEPS });
@@ -190,6 +192,7 @@ export class TwoFactorService {
     }
 
     if (!(await this.settleLiveFactor(user, code))) {
+      this.warnOnUnrecoverableFactor(user);
       throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
     }
 
@@ -201,8 +204,12 @@ export class TwoFactorService {
 
   /**
    * Settles either live factor: the TOTP code against the active secret, or a
-   * recovery code through the atomic consume. A code that is not the
-   * recovery-code shape never reaches the store.
+   * recovery code matched against the loaded hashes.
+   *
+   * The recovery code is compared, never consumed: the purge that follows
+   * destroys the whole set anyway, so a consume-then-purge pair would only add
+   * a write that can fail on its own and strand the user with a spent code and
+   * a live factor.
    */
   private async settleLiveFactor(user: User, code: string): Promise<boolean> {
     if (await this.settleLiveFactorWithTotp(user, code)) {
@@ -211,7 +218,31 @@ export class TwoFactorService {
     if (code.length !== RECOVERY_CODE_LENGTH) {
       return false;
     }
-    return this.userService.consumeRecoveryCode(user.id, hashRecoveryCode(code, user.id, this.recoveryCodeKey));
+    const submitted = hashRecoveryCode(code, user.id, this.recoveryCodeKey);
+    return (user.recoveryCodeHashes ?? []).includes(submitted);
+  }
+
+  /**
+   * An active factor with neither a usable secret nor a single recovery code
+   * can settle no proof, so the account can neither log in nor drop the
+   * factor. Nothing here may bypass the identity proof; the log line makes the
+   * state visible for the operator path that #570 explicitly defers.
+   */
+  private warnOnUnrecoverableFactor(user: User): void {
+    if ((user.recoveryCodeHashes ?? []).length) {
+      return;
+    }
+    if (user.twoFactorSecret) {
+      try {
+        decryptTotpSecret(user.twoFactorSecret, this.encryptionPassword);
+        return;
+      } catch {
+        // Undecryptable secret and no codes left: the unrecoverable state.
+      }
+    }
+    this.logger.warn(
+      `Two-factor disable cannot be verified for user ${user.id}: no usable secret and no recovery codes left`,
+    );
   }
 
   private async settleLiveFactorWithTotp(user: User, code: string): Promise<boolean> {

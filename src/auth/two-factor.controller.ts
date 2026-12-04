@@ -83,8 +83,10 @@ export class TwoFactorController {
     action: 'auth.2fa.disable',
     resource: 'auth',
     getResourceId: (_result, args) => (args[0] as User)?.id,
-    // The purge is the event; no factor material may reach the audit trail.
-    getBefore: () => ({ twoFactorEnabled: true }),
+    // Only the event is recorded: the audit aspect hands `getBefore` the body,
+    // not the authenticated user, so a pinned state value would be a guess, and
+    // no factor material may reach the audit trail either way.
+    getBefore: () => ({ twoFactorDisableRequested: true }),
   })
   async disable(@CurrentUser() user: User, @Body() dto: DisableTwoFactorDTO, @RequestLang() lang: string | undefined) {
     const result = await this.twoFactorService.disable(user.id, dto.currentPassword, dto.code);

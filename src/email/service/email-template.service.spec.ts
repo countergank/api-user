@@ -330,6 +330,22 @@ describe(EmailTemplateService.name, () => {
       await expectDomainError(service.resolve('welcome', 'en'), 'TEMPLATE_FILE_NOT_FOUND');
     });
 
+    it('resolves the two-factor notice subject from i18n and keeps the seed as the fallback (#570 review R2-001)', async () => {
+      mockRepository.findBySlug.mockResolvedValue(null);
+      mockedFs.existsSync.mockReturnValue(true);
+      mockedFs.readFileSync.mockReturnValue('<p>2fa</p>');
+      mockI18nService.translate.mockResolvedValue('The second factor of your account was disabled');
+
+      await expect(service.resolve('two-factor-disabled', 'en')).resolves.toEqual(
+        expect.objectContaining({ subject: 'The second factor of your account was disabled' }),
+      );
+
+      mockI18nService.translate.mockResolvedValue('');
+      await expect(service.resolve('two-factor-disabled')).resolves.toEqual(
+        expect.objectContaining({ subject: 'El segundo factor de tu cuenta fue desactivado' }),
+      );
+    });
+
     it('should build a default template when no DB template but a default definition exists', async () => {
       mockRepository.findBySlug.mockResolvedValue(null);
       const html = '<h1>Welcome</h1>';

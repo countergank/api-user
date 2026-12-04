@@ -23,6 +23,11 @@ interface DefaultTemplate {
   variables: string[];
 }
 
+/**
+ * Seed definitions. `subject` is the Spanish fallback only: for any other
+ * language, and whenever the i18n key `email.<slug_with_underscores>_subject`
+ * resolves, that translation wins (see `resolve`).
+ */
 const DEFAULT_TEMPLATES: DefaultTemplate[] = [
   {
     slug: 'welcome',
