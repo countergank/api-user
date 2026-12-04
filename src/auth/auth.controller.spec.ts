@@ -542,7 +542,7 @@ describe(AuthController.name, () => {
       await app.close();
     });
 
-    it('returns exactly the eight whitelisted fields (avatarUrl and recoveryCodesRemaining included, #539 S4 / #568 S5)', async () => {
+    it('returns exactly the nine whitelisted fields (avatarUrl, recoveryCodesRemaining and twoFactorEnabled included, #539 S4 / #568 S5 / #570 S4)', async () => {
       const result = await controller.me(requestUser);
 
       expect(Object.keys(result)).toEqual([
@@ -554,7 +554,13 @@ describe(AuthController.name, () => {
         'permissions',
         'avatarUrl',
         'recoveryCodesRemaining',
+        'twoFactorEnabled',
       ]);
+    });
+
+    it('reports the second-factor state of the authenticated user (#570 S4)', async () => {
+      expect((await controller.me(requestUser)).twoFactorEnabled).toBe(false);
+      expect((await controller.me({ ...requestUser, twoFactorEnabled: true })).twoFactorEnabled).toBe(true);
     });
 
     it('maps role and effective permissions from request.user', async () => {

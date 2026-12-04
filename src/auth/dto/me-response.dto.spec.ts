@@ -52,7 +52,7 @@ describe(MeResponseDTO.name, () => {
     );
   });
 
-  it('exposes exactly the eight whitelisted fields (no internal field leaks, #568 S5)', () => {
+  it('exposes exactly the nine whitelisted fields (no internal field leaks, #568 S5 / #570 S4)', () => {
     const result = MeResponseDTO.of(input);
 
     expect(Object.keys(result)).toEqual([
@@ -64,7 +64,14 @@ describe(MeResponseDTO.name, () => {
       'permissions',
       'avatarUrl',
       'recoveryCodesRemaining',
+      'twoFactorEnabled',
     ]);
+  });
+
+  it('exposes the second-factor state as a strict boolean (#570 S4)', () => {
+    expect(MeResponseDTO.of({ ...input, twoFactorEnabled: true } as unknown as User).twoFactorEnabled).toBe(true);
+    expect(MeResponseDTO.of({ ...input, twoFactorEnabled: false } as unknown as User).twoFactorEnabled).toBe(false);
+    expect(MeResponseDTO.of(input).twoFactorEnabled).toBe(false);
   });
 
   it('defaults recoveryCodesRemaining to zero when the caller does not resolve it (#568 S5)', () => {

@@ -22,7 +22,16 @@ describe('GET /auth/me (e2e)', () => {
 
   const unique = Date.now();
   const password = 'MeE2eW0rd!x';
-  const meKeys = ['email', 'id', 'lastName', 'name', 'permissions', 'recoveryCodesRemaining', 'role'];
+  const meKeys = [
+    'email',
+    'id',
+    'lastName',
+    'name',
+    'permissions',
+    'recoveryCodesRemaining',
+    'role',
+    'twoFactorEnabled',
+  ];
 
   // Order-independent comparison: the effective permission set is a contract,
   // its array order is an implementation detail of the merge.

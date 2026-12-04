@@ -12,6 +12,7 @@ import {
   ForgotPasswordEvent,
   PasswordChangedEvent,
   ResendVerificationEvent,
+  TwoFactorDisabledEvent,
   UserRegisteredEvent,
 } from '../interfaces/email-events.interface';
 import { EmailService } from '../service/email.service';
@@ -198,6 +199,22 @@ export class EmailListener {
       );
     } catch (error) {
       this.logger.error(`Failed to send email revert notification to ${payload.email}: ${(error as Error).message}`);
+    }
+  }
+
+  @OnEvent(EmailEvents.TWO_FACTOR_DISABLED)
+  async handleTwoFactorDisabled(payload: TwoFactorDisabledEvent): Promise<void> {
+    try {
+      await this.emailService.sendBySlug(
+        'two-factor-disabled',
+        payload.email,
+        {
+          userName: payload.name,
+        },
+        payload.lang,
+      );
+    } catch (error) {
+      this.logger.error(`Failed to send two-factor disabled email to ${payload.email}: ${(error as Error).message}`);
     }
   }
 

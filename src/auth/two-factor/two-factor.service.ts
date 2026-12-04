@@ -4,7 +4,12 @@ import { authenticator } from 'otplib';
 import { DomainError } from '../../common/errors/domain.error';
 import { User } from '../../user/entities/user.entity';
 import { UserService } from '../../user/service/user.service';
-import { generateRecoveryCodes, hashRecoveryCode, deriveRecoveryCodeHmacKey } from './recovery-code';
+import {
+  RECOVERY_CODE_LENGTH,
+  deriveRecoveryCodeHmacKey,
+  generateRecoveryCodes,
+  hashRecoveryCode,
+} from './recovery-code';
 import { decryptTotpSecret, encryptTotpSecret } from './totp-cipher';
 
 /**
@@ -26,6 +31,10 @@ export interface TwoFactorActivation {
   twoFactorEnabled: true;
   /** Plaintext recovery codes, shown exactly once in this response. */
   recoveryCodes: string[];
+}
+
+export interface TwoFactorDisable {
+  twoFactorEnabled: false;
 }
 
 @Injectable()
@@ -58,11 +67,7 @@ export class TwoFactorService {
     }
 
     const secret = authenticator.generateSecret();
-    const otpauthUrl = authenticator.keyuri(
-      email,
-      this.configService.get<string>('TOTP_ISSUER', 'api-user'),
-      secret,
-    );
+    const otpauthUrl = authenticator.keyuri(email, this.configService.get<string>('TOTP_ISSUER', 'api-user'), secret);
     const encrypted = encryptTotpSecret(secret, this.encryptionPassword);
 
     // Atomic close of the check-then-act window: the conditional write only
@@ -154,6 +159,74 @@ export class TwoFactorService {
   private get recoveryCodeKey(): Buffer {
     this.recoveryCodeHmacKey ??= deriveRecoveryCodeHmacKey(this.encryptionPassword);
     return this.recoveryCodeHmacKey;
+  }
+
+  /**
+   * Removes the second factor after a double identity proof: the current
+   * password and one live factor, TOTP code or recovery code (#570).
+   *
+   * A rejected attempt purges nothing and never spends the activation attempt
+   * counter: that budget belongs to pending enrollments, and letting failed
+   * guesses drain it would turn brute force into a way to drop the factor
+   * without proving identity.
+   *
+   * @throws {DomainError} TWO_FACTOR_NOT_ENROLLED when the factor is inactive.
+   * @throws {DomainError} INVALID_CREDENTIALS when the password does not match.
+   * @throws {DomainError} INVALID_TWO_FACTOR_CODE when neither factor settles.
+   */
+  async disable(userId: string, currentPassword: string, code: string): Promise<TwoFactorDisable> {
+    const user = await this.userService.findById(userId, {
+      includePassword: true,
+      includeTwoFactorSecret: true,
+      includeRecoveryCodeHashes: true,
+    });
+
+    if (!user.twoFactorEnabled) {
+      throw DomainError.fromKind('TWO_FACTOR_NOT_ENROLLED');
+    }
+
+    if (!(await this.userService.validatePassword(currentPassword, user.password))) {
+      throw DomainError.fromKind('INVALID_CREDENTIALS');
+    }
+
+    if (!(await this.settleLiveFactor(user, code))) {
+      throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
+    }
+
+    // One write for the whole purge: ciphertext, recovery hashes and state
+    // flags go together, so no reusable material survives the disable.
+    await this.userService.purgeTwoFactorEnrollment(userId);
+    return { twoFactorEnabled: false };
+  }
+
+  /**
+   * Settles either live factor: the TOTP code against the active secret, or a
+   * recovery code through the atomic consume. A code that is not the
+   * recovery-code shape never reaches the store.
+   */
+  private async settleLiveFactor(user: User, code: string): Promise<boolean> {
+    if (await this.settleLiveFactorWithTotp(user, code)) {
+      return true;
+    }
+    if (code.length !== RECOVERY_CODE_LENGTH) {
+      return false;
+    }
+    return this.userService.consumeRecoveryCode(user.id, hashRecoveryCode(code, user.id, this.recoveryCodeKey));
+  }
+
+  private async settleLiveFactorWithTotp(user: User, code: string): Promise<boolean> {
+    if (!user.twoFactorSecret) {
+      return false;
+    }
+    let secret: string;
+    try {
+      secret = decryptTotpSecret(user.twoFactorSecret, this.encryptionPassword);
+    } catch {
+      // An undecryptable ciphertext (e.g. after an ENCRYPTION_PASSWORD
+      // rotation) falls through to the recovery set instead of a 500.
+      return false;
+    }
+    return this.totp.verify({ token: code, secret });
   }
 
   private get encryptionPassword(): string {

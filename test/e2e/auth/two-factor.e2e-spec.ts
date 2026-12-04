@@ -1,8 +1,10 @@
 import { INestApplication } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import request from 'supertest';
 import { authenticator } from 'otplib';
 import { createTestApp } from '../../helpers/create-test-app';
 import { seedAdminForE2E } from '../../helpers/seed-admin';
+import { EmailEvents } from '../../../src/email/constants/email.events';
 
 /**
  * E2E del segundo factor: enrolamiento TOTP (#566), challenge del login
@@ -579,6 +581,169 @@ describe('TwoFactorController (e2e)', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
       expect(JSON.stringify(detail.body)).not.toContain('recoveryCodeHashes');
+    });
+  });
+
+  describe('#570 disable (POST /auth/2fa/disable)', () => {
+    /** Registers a fresh user with an active factor and its recovery codes. */
+    async function userWithActiveFactor(): Promise<{
+      email: string;
+      password: string;
+      accessToken: string;
+      userId: string;
+      secret: string;
+      recoveryCodes: string[];
+    }> {
+      const user = await registerVerifiedUser();
+      const enroll = await request(app.getHttpServer())
+        .post('/auth/2fa/enroll')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .expect(201);
+      const activated = await request(app.getHttpServer())
+        .post('/auth/2fa/activate')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .send({ code: authenticator.generate(enroll.body.secret) })
+        .expect(200);
+      return { ...user, secret: enroll.body.secret, recoveryCodes: activated.body.recoveryCodes };
+    }
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer())
+        .post('/auth/2fa/disable')
+        .send({ currentPassword: 'TestW0rd!x97', code: '123456' })
+        .expect(401);
+    });
+
+    it('rejects a wrong password with UA-AUTH-002 and keeps the factor active', async () => {
+      const user = await userWithActiveFactor();
+
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/disable')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .send({ currentPassword: 'WrongW0rd!x97', code: authenticator.generate(user.secret) })
+        .expect(401);
+
+      expect(response.body.code).toBe('UA-AUTH-002');
+
+      const me = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .expect(200);
+      expect(me.body.twoFactorEnabled).toBe(true);
+
+      const login = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: user.email, password: user.password })
+        .expect(200);
+      expect(login.body.twoFactorRequired).toBe(true);
+    });
+
+    it('rejects a wrong second-factor code with UA-AUTH-013 and keeps the factor active', async () => {
+      const user = await userWithActiveFactor();
+
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/disable')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .send({ currentPassword: user.password, code: wrongCodeFor(user.secret) })
+        .expect(401);
+
+      expect(response.body.code).toBe('UA-AUTH-013');
+
+      const me = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .expect(200);
+      expect(me.body.twoFactorEnabled).toBe(true);
+      expect(me.body.recoveryCodesRemaining).toBe(10);
+    });
+
+    it('disables with the password and a TOTP code, purging the factor and notifying by email', async () => {
+      const user = await userWithActiveFactor();
+
+      const detailBefore = await request(app.getHttpServer())
+        .get(`/admin/users/${user.userId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(detailBefore.body.twoFactorEnabled).toBe(true);
+
+      const emitter = app.get(EventEmitter2);
+      const notified = new Promise<{ userId: string; email: string }>((resolve) => {
+        emitter.once(EmailEvents.TWO_FACTOR_DISABLED, (payload: { userId: string; email: string }) =>
+          resolve(payload),
+        );
+      });
+
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/disable')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .send({ currentPassword: user.password, code: authenticator.generate(user.secret) })
+        .expect(200);
+      expect(response.body).toEqual({ twoFactorEnabled: false });
+      await expect(notified).resolves.toMatchObject({ userId: user.userId, email: user.email });
+
+      const me = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .expect(200);
+      expect(me.body.twoFactorEnabled).toBe(false);
+      expect(me.body.recoveryCodesRemaining).toBe(0);
+
+      const detail = await request(app.getHttpServer())
+        .get(`/admin/users/${user.userId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(detail.body.twoFactorEnabled).toBe(false);
+
+      // Password alone now signs in: the login no longer opens a challenge.
+      const login = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: user.email, password: user.password })
+        .expect(200);
+      expect(login.body.twoFactorRequired).toBeFalsy();
+      expect(login.body.challengeToken).toBeUndefined();
+      expect(login.body.accessToken).toBeTruthy();
+
+      // No material survives: the account is back to a freshly enrollable state.
+      const reEnroll = await request(app.getHttpServer())
+        .post('/auth/2fa/enroll')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .expect(201);
+      expect(reEnroll.body.secret).not.toBe(user.secret);
+    });
+
+    it('disables with the password and a recovery code', async () => {
+      const user = await userWithActiveFactor();
+
+      await request(app.getHttpServer())
+        .post('/auth/2fa/disable')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .send({ currentPassword: user.password, code: user.recoveryCodes[0].toLowerCase() })
+        .expect(200);
+
+      const me = await request(app.getHttpServer())
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .expect(200);
+      expect(me.body.twoFactorEnabled).toBe(false);
+
+      // The purged set is gone: the same recovery code cannot open a challenge.
+      const login = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: user.email, password: user.password })
+        .expect(200);
+      expect(login.body.twoFactorRequired).toBeFalsy();
+    });
+
+    it('answers UA-AUTH-012 when the factor is already inactive', async () => {
+      const user = await registerVerifiedUser();
+
+      const response = await request(app.getHttpServer())
+        .post('/auth/2fa/disable')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .send({ currentPassword: user.password, code: '123456' })
+        .expect(400);
+
+      expect(response.body.code).toBe('UA-AUTH-012');
     });
   });
 });

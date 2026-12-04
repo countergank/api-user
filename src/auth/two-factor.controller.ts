@@ -1,10 +1,19 @@
 import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuditAction } from '../common/audit/audit.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { RequestLang } from '../common/decorators/request-lang.decorator';
+import { EmailEvents } from '../email/constants/email.events';
 import { User } from '../user/entities/user.entity';
-import { ApplyActivateTwoFactorDoc, ApplyEnrollTwoFactorDoc, ApplyRegenerateRecoveryCodesDoc } from './api-docs';
+import {
+  ApplyActivateTwoFactorDoc,
+  ApplyDisableTwoFactorDoc,
+  ApplyEnrollTwoFactorDoc,
+  ApplyRegenerateRecoveryCodesDoc,
+} from './api-docs';
 import { ActivateTwoFactorDTO } from './dto/activate-two-factor.dto';
+import { DisableTwoFactorDTO } from './dto/disable-two-factor.dto';
 import { RegenerateRecoveryCodesDTO } from './dto/regenerate-recovery-codes.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { TwoFactorService } from './two-factor/two-factor.service';
@@ -18,7 +27,10 @@ import { TwoFactorService } from './two-factor/two-factor.service';
 @UseGuards(JwtAuthGuard)
 @Controller('auth/2fa')
 export class TwoFactorController {
-  constructor(private readonly twoFactorService: TwoFactorService) {}
+  constructor(
+    private readonly twoFactorService: TwoFactorService,
+    private readonly eventEmitter: EventEmitter2,
+  ) {}
 
   @Post('enroll')
   @ApplyEnrollTwoFactorDoc()
@@ -62,5 +74,28 @@ export class TwoFactorController {
     return {
       recoveryCodes: await this.twoFactorService.regenerateRecoveryCodes(user.id, dto.currentPassword),
     };
+  }
+
+  @Post('disable')
+  @HttpCode(200)
+  @ApplyDisableTwoFactorDoc()
+  @AuditAction({
+    action: 'auth.2fa.disable',
+    resource: 'auth',
+    getResourceId: (_result, args) => (args[0] as User)?.id,
+    // The purge is the event; no factor material may reach the audit trail.
+    getBefore: () => ({ twoFactorEnabled: true }),
+  })
+  async disable(@CurrentUser() user: User, @Body() dto: DisableTwoFactorDTO, @RequestLang() lang: string | undefined) {
+    const result = await this.twoFactorService.disable(user.id, dto.currentPassword, dto.code);
+
+    this.eventEmitter.emit(EmailEvents.TWO_FACTOR_DISABLED, {
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      lang,
+    });
+
+    return result;
   }
 }

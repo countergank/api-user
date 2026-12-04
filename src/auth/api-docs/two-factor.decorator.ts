@@ -18,6 +18,8 @@ import {
   ActivateTwoFactorResponse,
   ChallengeTwoFactorRequest,
   ChallengeTwoFactorResponse,
+  DisableTwoFactorRequest,
+  DisableTwoFactorResponse,
   EnrollTwoFactorRequest,
   EnrollTwoFactorResponse,
   RegenerateRecoveryCodesRequest,
@@ -132,5 +134,37 @@ export function ApplyActivateTwoFactorDoc() {
     ApiInternalServerErrorResponse({ description: 'Internal Server Error', type: InternalErrorDTO }),
     ApiResponse(RateLimitResponse),
     ApiBody({ schema: { $ref: getSchemaPath(ActivateTwoFactorRequest) } }),
+  );
+}
+
+export function ApplyDisableTwoFactorDoc() {
+  return applyDecorators(
+    ApiOperation({
+      summary: 'Dar de baja el segundo factor',
+      description:
+        'Desactiva el segundo factor con doble prueba de identidad: la contraseña actual y un código vivo, TOTP o de ' +
+        'recuperación. En una sola escritura se purgan el secreto cifrado, el set de códigos de recuperación y los ' +
+        'flags de estado, así que no queda material reutilizable. Un intento rechazado no purga nada: para volver a ' +
+        'usar el segundo factor hay que enrolarlo de nuevo.',
+    }),
+    ApiBearerAuth(),
+    ApiExtraModels(DisableTwoFactorRequest, DisableTwoFactorResponse),
+    ApiBody({ schema: { $ref: getSchemaPath(DisableTwoFactorRequest) } }),
+    ApiResponse({
+      status: 200,
+      description: 'Segundo factor desactivado',
+      schema: { $ref: getSchemaPath(DisableTwoFactorResponse) },
+    }),
+    ApiBadRequestResponse({
+      description: 'Body inválido o segundo factor no activo (UA-AUTH-012)',
+      type: BadRequestDTO,
+    }),
+    ApiUnauthorizedResponse({
+      description:
+        'No autenticado, token inválido, contraseña incorrecta (UA-AUTH-002) o código de segundo factor inválido ' +
+        '(UA-AUTH-013)',
+    }),
+    ApiInternalServerErrorResponse({ description: 'Internal Server Error', type: InternalErrorDTO }),
+    ApiResponse(RateLimitResponse),
   );
 }

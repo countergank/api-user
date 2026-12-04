@@ -105,3 +105,11 @@ export interface ResendVerificationEvent {
   verificationToken: string;
   lang?: string;
 }
+
+/** The account lost its second factor, so password alone signs in (issue #570 S3). */
+export interface TwoFactorDisabledEvent {
+  userId: string;
+  email: string;
+  name: string;
+  lang?: string;
+}

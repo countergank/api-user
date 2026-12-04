@@ -17,8 +17,7 @@ export class EnrollTwoFactorResponse {
   secret: string;
 
   @ApiProperty({
-    example:
-      'otpauth://totp/api-user:user%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=api-user',
+    example: 'otpauth://totp/api-user:user%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=api-user',
     description: 'URL otpauth:// para generar el QR de la app autenticadora',
   })
   otpauthUrl: string;
@@ -71,8 +70,7 @@ export class ChallengeTwoFactorRequest {
 
   @ApiProperty({
     example: '482913',
-    description:
-      'Código TOTP de 6 dígitos de la app autenticadora, o un código de recuperación de 10 caracteres',
+    description: 'Código TOTP de 6 dígitos de la app autenticadora, o un código de recuperación de 10 caracteres',
   })
   code: string;
 }
@@ -98,4 +96,23 @@ export class ChallengeTwoFactorResponse {
 
   @ApiProperty({ example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...', description: 'Refresh token' })
   refreshToken: string;
+}
+
+export class DisableTwoFactorRequest {
+  @ApiProperty({
+    example: 'TestW0rd!x97',
+    description: 'Contraseña actual del usuario: dar de baja el segundo factor exige confirmarla',
+  })
+  currentPassword: string;
+
+  @ApiProperty({
+    example: '482913',
+    description: 'Código TOTP de 6 dígitos de la app autenticadora, o un código de recuperación de 10 caracteres',
+  })
+  code: string;
+}
+
+export class DisableTwoFactorResponse {
+  @ApiProperty({ example: false, description: 'Segundo factor desactivado y sin material reutilizable' })
+  twoFactorEnabled: boolean;
 }

@@ -425,7 +425,7 @@ describe(EmailTemplateService.name, () => {
   });
 
   describe('seedDefaults', () => {
-    it('should create missing default templates, including the four email-change ones (COU-263)', async () => {
+    it('should create missing default templates, including the four email-change ones (COU-263) and the two-factor notice (#570)', async () => {
       mockRepository.existsBySlug.mockResolvedValue(false);
       const html = '<h1>Default</h1>';
       mockedFs.existsSync.mockReturnValue(true);
@@ -433,8 +433,11 @@ describe(EmailTemplateService.name, () => {
 
       await service.seedDefaults();
 
-      expect(mockRepository.create).toHaveBeenCalledTimes(10);
+      expect(mockRepository.create).toHaveBeenCalledTimes(11);
       expect(mockRepository.create).toHaveBeenCalledWith(expect.objectContaining({ slug: 'welcome', content: html }));
+      expect(mockRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ slug: 'two-factor-disabled', content: html }),
+      );
       expect(mockRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({ slug: 'email-change-code', content: html }),
       );

@@ -76,7 +76,8 @@
     "email_change_confirmed_subject": "Tu email fue cambiado a esta dirección",
     "email_change_reverted_subject": "El cambio de email fue revertido",
     "email_change_admin_notice_subject": "Un administrador inició el cambio de email de tu cuenta",
-    "email_change_canceled_subject": "El cambio de email pendiente fue cancelado"
+    "email_change_canceled_subject": "El cambio de email pendiente fue cancelado",
+    "two_factor_disabled_subject": "El segundo factor de tu cuenta fue desactivado"
   },
   "messages": {
     "welcome": "¡Bienvenido, {{username}}!",

@@ -94,6 +94,13 @@ const DEFAULT_TEMPLATES: DefaultTemplate[] = [
     contentFile: 'email-change-canceled.html',
     variables: ['userName', 'canceledEmail'],
   },
+  {
+    slug: 'two-factor-disabled',
+    name: 'Two-Factor Disabled Notice',
+    subject: 'El segundo factor de tu cuenta fue desactivado',
+    contentFile: 'two-factor-disabled.html',
+    variables: ['userName'],
+  },
 ];
 
 @Injectable()

@@ -64,10 +64,15 @@ export class MeResponseDTO {
 
   @ApiProperty({
     example: 7,
-    description:
-      'Códigos de recuperación del segundo factor aún sin consumir (0 si el segundo factor no está activo)',
+    description: 'Códigos de recuperación del segundo factor aún sin consumir (0 si el segundo factor no está activo)',
   })
   recoveryCodesRemaining: number;
+
+  @ApiProperty({
+    example: true,
+    description: 'Indica si el segundo factor está activo para la cuenta',
+  })
+  twoFactorEnabled: boolean;
 
   constructor(user: User, avatarUrl?: string, recoveryCodesRemaining = 0) {
     this.id = user.id;
@@ -78,6 +83,7 @@ export class MeResponseDTO {
     this.permissions = user.permissions;
     this.avatarUrl = avatarUrl ?? user.avatarUrl;
     this.recoveryCodesRemaining = recoveryCodesRemaining;
+    this.twoFactorEnabled = user.twoFactorEnabled === true;
   }
 
   static of(user: User, avatarUrl?: string, recoveryCodesRemaining?: number): MeResponseDTO {
