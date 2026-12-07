@@ -110,7 +110,9 @@ export class UserRepository implements OnApplicationBootstrap {
       query.select('+recoveryCodeHashes');
     }
     if (opts?.includeTwoFactorEmailCode) {
-      query.select('+twoFactorEmailCodeHash');
+      query.select(
+        '+twoFactorEmailCodeHash +twoFactorEmailCodeExpires +twoFactorEmailCodeAttempts +twoFactorEmailCodeSentAt',
+      );
     }
     return query.exec();
   }
@@ -403,10 +405,17 @@ export class UserRepository implements OnApplicationBootstrap {
    * concurrent wrong submissions cannot read the same value and collapse into a
    * single increment: the 5 attempt budget stays exact.
    *
+   * The counter is selected explicitly: it is excluded from default queries, so
+   * without the explicit select the returned document would carry `undefined`
+   * and the caller would read the budget as zero.
+   *
    * @returns the updated user, or `null` when the document does not exist.
    */
   async incrementTwoFactorEmailCodeAttempts(id: string): Promise<User | null> {
-    return this.userModel.findByIdAndUpdate(id, { $inc: { twoFactorEmailCodeAttempts: 1 } }, { new: true }).exec();
+    return this.userModel
+      .findByIdAndUpdate(id, { $inc: { twoFactorEmailCodeAttempts: 1 } }, { new: true })
+      .select('+twoFactorEmailCodeAttempts')
+      .exec();
   }
 
   /**

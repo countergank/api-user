@@ -163,22 +163,24 @@ export class User extends Base {
    * Emailed fallback code state for the pending login challenge (#569).
    *
    * The code itself is never persisted: only its sha256 hash (salted with the
-   * user id) is stored, and the field is excluded from every default query so
-   * it cannot leak into DTOs, caches or logs — only the challenge flow selects
-   * it explicitly. `twoFactorEmailCodeExpires` bounds the 10 minute life,
+   * user id) is stored. Every field of the group is excluded from default
+   * queries — the hash because it is a credential, the metadata because it
+   * would otherwise leak whether a code is pending, for how long, how many
+   * attempts it burned and when it was last sent — so only the challenge flow
+   * selects them explicitly. `twoFactorEmailCodeExpires` bounds the 10 minute life,
    * `twoFactorEmailCodeAttempts` counts the 5 allowed validations and
    * `twoFactorEmailCodeSentAt` enforces the 60 s resend throttle.
    */
   @Prop({ select: false })
   twoFactorEmailCodeHash?: string;
 
-  @Prop({ type: Date, default: undefined })
+  @Prop({ type: Date, default: undefined, select: false })
   twoFactorEmailCodeExpires?: Date;
 
-  @Prop({ default: 0 })
+  @Prop({ default: 0, select: false })
   twoFactorEmailCodeAttempts?: number;
 
-  @Prop({ type: Date, default: undefined })
+  @Prop({ type: Date, default: undefined, select: false })
   twoFactorEmailCodeSentAt?: Date;
 
   @Prop({ default: 0 })

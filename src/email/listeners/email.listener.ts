@@ -217,7 +217,7 @@ export class EmailListener {
         payload.lang,
       );
     } catch (error) {
-      // S8 of #569: the code never reaches the logs — only the recipient is named.
+      // S1 of #569: the code never reaches the logs — only the recipient is named.
       this.logger.error(
         `Failed to send two-factor email code to ${payload.email} for user ${payload.userId}: ${(error as Error).message}`,
       );

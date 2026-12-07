@@ -187,10 +187,11 @@ export function ApplyTwoFactorEmailCodeDoc() {
       schema: { example: { message: 'Backup code sent to the account email' } },
     }),
     ApiBadRequestResponse({
-      description: 'Body inválido, email de la cuenta sin verificar, o reenvío dentro del throttle de 60 s',
+      description:
+        'Body inválido, email de la cuenta sin verificar o reenvío dentro del throttle de 60 s (UA-COM-005), ' +
+        'o segundo factor que ya no está activo para la cuenta (400 UA-AUTH-012)',
     }),
-    ApiUnauthorizedResponse({ description: 'Challenge inválido o expirado' }),
-    ApiConflictResponse({ description: 'El segundo factor ya no está activo para la cuenta (UA-AUTH-012)' }),
+    ApiUnauthorizedResponse({ description: 'Challenge inválido o expirado (UA-AUTH-014)' }),
     ApiInternalServerErrorResponse({ description: 'Internal Server Error', type: InternalErrorDTO }),
     ApiResponse(RateLimitResponse),
     ApiBody({ schema: { $ref: getSchemaPath(TwoFactorEmailCodeRequest) } }),

@@ -106,7 +106,6 @@ export interface ResendVerificationEvent {
   lang?: string;
 }
 
-/** The account lost its second factor, so password alone signs in (issue #570 S3). */
 /** Emailed fallback code for a pending second-factor challenge (#569 S1). */
 export interface TwoFactorEmailCodeRequestedEvent {
   userId: string;
@@ -116,6 +115,7 @@ export interface TwoFactorEmailCodeRequestedEvent {
   expiresAt: Date;
   lang?: string;
 }
+/** The account lost its second factor, so password alone signs in (issue #570 S3). */
 export interface TwoFactorDisabledEvent {
   userId: string;
   email: string;

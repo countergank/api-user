@@ -119,8 +119,8 @@ export class DisableTwoFactorResponse {
 
 export class TwoFactorEmailCodeRequest {
   @ApiProperty({
-    example: '3q2-7_abc-def... (base64url, 43 caracteres)',
-    description: 'Challenge token devuelto por POST /auth/login cuando el usuario tiene 2FA habilitado',
+    example: 'Xk3q2-7_abCdefGhIjKlMnOpQrStUvWxYz0123456789',
+    description: 'Challenge token base64url (43 caracteres) devuelto por POST /auth/login cuando el usuario tiene 2FA habilitado',
   })
   challengeToken: string;
 }

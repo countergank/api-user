@@ -127,7 +127,9 @@ describe('TwoFactor email code fallback (e2e)', () => {
   }> {
     const document = await userModel
       .findById(userId)
-      .select('+twoFactorEmailCodeHash')
+      .select(
+        '+twoFactorEmailCodeHash +twoFactorEmailCodeExpires +twoFactorEmailCodeAttempts +twoFactorEmailCodeSentAt',
+      )
       .lean()
       .exec();
     return {
@@ -184,6 +186,14 @@ describe('TwoFactor email code fallback (e2e)', () => {
 
     it('rejects a malformed body with 400', async () => {
       await request(app.getHttpServer()).post('/auth/2fa/email-code').send({}).expect(400);
+      expect(mailbox.received).toHaveLength(0);
+    });
+
+    it('rejects an oversized challenge token instead of building a huge store key', async () => {
+      await request(app.getHttpServer())
+        .post('/auth/2fa/email-code')
+        .send({ challengeToken: 'x'.repeat(201) })
+        .expect(400);
       expect(mailbox.received).toHaveLength(0);
     });
 
