@@ -14,6 +14,8 @@ export const EmailEvents = {
   EMAIL_CHANGE_ADMIN_REQUESTED: 'user.email-change-admin-requested',
   /** The pending change was canceled by an admin before confirmation (issue #556 S9). */
   EMAIL_CHANGE_CANCELED: 'user.email-change-canceled',
+  /** Emailed fallback code for a pending second-factor challenge (issue #569 S1). */
+  TWO_FACTOR_EMAIL_CODE_REQUESTED: 'auth.two-factor-email-code-requested',
   /** A second factor was removed from the account (issue #570 S3). */
   TWO_FACTOR_DISABLED: 'auth.two-factor-disabled',
   RESEND_VERIFICATION: 'auth.resend-verification',

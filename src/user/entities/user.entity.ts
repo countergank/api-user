@@ -159,6 +159,28 @@ export class User extends Base {
   @Prop({ type: [String], select: false })
   recoveryCodeHashes?: string[];
 
+  /**
+   * Emailed fallback code state for the pending login challenge (#569).
+   *
+   * The code itself is never persisted: only its sha256 hash (salted with the
+   * user id) is stored, and the field is excluded from every default query so
+   * it cannot leak into DTOs, caches or logs — only the challenge flow selects
+   * it explicitly. `twoFactorEmailCodeExpires` bounds the 10 minute life,
+   * `twoFactorEmailCodeAttempts` counts the 5 allowed validations and
+   * `twoFactorEmailCodeSentAt` enforces the 60 s resend throttle.
+   */
+  @Prop({ select: false })
+  twoFactorEmailCodeHash?: string;
+
+  @Prop({ type: Date, default: undefined })
+  twoFactorEmailCodeExpires?: Date;
+
+  @Prop({ default: 0 })
+  twoFactorEmailCodeAttempts?: number;
+
+  @Prop({ type: Date, default: undefined })
+  twoFactorEmailCodeSentAt?: Date;
+
   @Prop({ default: 0 })
   failedLoginAttempts: number;
 

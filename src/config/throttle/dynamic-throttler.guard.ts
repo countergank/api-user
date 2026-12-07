@@ -86,6 +86,11 @@ export class DynamicThrottlerGuard extends ThrottlerGuard {
       routeKey = 'two-factor-disable';
     } else if (pathname === '/auth/2fa/challenge') {
       routeKey = 'two-factor-challenge';
+    } else if (pathname === '/auth/2fa/email-code') {
+      // #569 S4: the emailed fallback code is the same second-factor step-up as
+      // the challenge, so it shares that budget instead of the generic one. The
+      // 60 s resend throttle is enforced by the code family itself.
+      routeKey = 'two-factor-challenge';
     } else if (pathname.startsWith('/auth/login')) {
       routeKey = 'login';
     } else if (pathname.startsWith('/auth/register')) {

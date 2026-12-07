@@ -96,6 +96,7 @@ export class UserRepository implements OnApplicationBootstrap {
       includePassword?: boolean;
       includeTwoFactorSecret?: boolean;
       includeRecoveryCodeHashes?: boolean;
+      includeTwoFactorEmailCode?: boolean;
     },
   ): Promise<User | null> {
     const query = this.userModel.findById(id);
@@ -107,6 +108,9 @@ export class UserRepository implements OnApplicationBootstrap {
     }
     if (opts?.includeRecoveryCodeHashes) {
       query.select('+recoveryCodeHashes');
+    }
+    if (opts?.includeTwoFactorEmailCode) {
+      query.select('+twoFactorEmailCodeHash');
     }
     return query.exec();
   }
@@ -233,7 +237,9 @@ export class UserRepository implements OnApplicationBootstrap {
   /**
    * Destroys a TOTP enrollment in one atomic write: the secret ciphertext is
    * `$unset` together with `$set` of the disabled flag and the reset attempt
-   * counter, so a reader can never observe half a purge.
+   * counter, so a reader can never observe half a purge. The emailed fallback
+   * code state (#569) dies with the factor: a fallback for a disabled factor
+   * must not survive.
    *
    * @returns the updated user, or `null` when the document does not exist.
    */
@@ -242,8 +248,14 @@ export class UserRepository implements OnApplicationBootstrap {
       .findByIdAndUpdate(
         id,
         {
-          $unset: { twoFactorSecret: 1, recoveryCodeHashes: 1 },
-          $set: { twoFactorEnabled: false, twoFactorAttempts: 0 },
+          $unset: {
+            twoFactorSecret: 1,
+            recoveryCodeHashes: 1,
+            twoFactorEmailCodeHash: 1,
+            twoFactorEmailCodeExpires: 1,
+            twoFactorEmailCodeSentAt: 1,
+          },
+          $set: { twoFactorEnabled: false, twoFactorAttempts: 0, twoFactorEmailCodeAttempts: 0 },
         },
         { new: true },
       )
@@ -310,6 +322,40 @@ export class UserRepository implements OnApplicationBootstrap {
   async restoreRecoveryCode(id: string, hash: string): Promise<User | null> {
     return this.userModel
       .findByIdAndUpdate(id, { $addToSet: { recoveryCodeHashes: hash } }, { new: true })
+      .exec();
+  }
+
+  /**
+   * Consumes the emailed second-factor code in a single atomic write (#569):
+   * the filter matches only a live code with that exact hash and `$unset`
+   * removes it, so an expired, already-spent or concurrent second submission
+   * matches nothing and returns null.
+   *
+   * @returns the updated user, or `null` when the code is not consumable.
+   */
+  async consumeTwoFactorEmailCode(id: string, hash: string): Promise<User | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        { _id: id, twoFactorEmailCodeHash: hash, twoFactorEmailCodeExpires: { $gt: new Date() } },
+        {
+          $unset: { twoFactorEmailCodeHash: 1, twoFactorEmailCodeExpires: 1 },
+          $set: { twoFactorEmailCodeAttempts: 0 },
+        },
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
+   * Re-arms a consumed emailed code after a lost challenge claim: the consume
+   * committed but a concurrent submission won the challenge, so the code must
+   * not die with the losing submission (#568 R1, applied to #569).
+   *
+   * @returns the updated user, or `null` when the document does not exist.
+   */
+  async restoreTwoFactorEmailCode(id: string, hash: string, expires: Date): Promise<User | null> {
+    return this.userModel
+      .findByIdAndUpdate(id, { $set: { twoFactorEmailCodeHash: hash, twoFactorEmailCodeExpires: expires } }, { new: true })
       .exec();
   }
 

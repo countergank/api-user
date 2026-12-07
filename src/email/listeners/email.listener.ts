@@ -13,6 +13,7 @@ import {
   PasswordChangedEvent,
   ResendVerificationEvent,
   TwoFactorDisabledEvent,
+  TwoFactorEmailCodeRequestedEvent,
   UserRegisteredEvent,
 } from '../interfaces/email-events.interface';
 import { EmailService } from '../service/email.service';
@@ -202,6 +203,26 @@ export class EmailListener {
     }
   }
 
+
+  @OnEvent(EmailEvents.TWO_FACTOR_EMAIL_CODE_REQUESTED)
+  async handleTwoFactorEmailCodeRequested(payload: TwoFactorEmailCodeRequestedEvent): Promise<void> {
+    try {
+      await this.emailService.sendBySlug(
+        'two-factor-email-code',
+        payload.email,
+        {
+          userName: payload.name,
+          code: payload.code,
+        },
+        payload.lang,
+      );
+    } catch (error) {
+      // S8 of #569: the code never reaches the logs — only the recipient is named.
+      this.logger.error(
+        `Failed to send two-factor email code to ${payload.email} for user ${payload.userId}: ${(error as Error).message}`,
+      );
+    }
+  }
   @OnEvent(EmailEvents.TWO_FACTOR_DISABLED)
   async handleTwoFactorDisabled(payload: TwoFactorDisabledEvent): Promise<void> {
     try {

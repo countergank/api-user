@@ -116,3 +116,11 @@ export class DisableTwoFactorResponse {
   @ApiProperty({ example: false, description: 'Segundo factor desactivado y sin material reutilizable' })
   twoFactorEnabled: boolean;
 }
+
+export class TwoFactorEmailCodeRequest {
+  @ApiProperty({
+    example: '3q2-7_abc-def... (base64url, 43 caracteres)',
+    description: 'Challenge token devuelto por POST /auth/login cuando el usuario tiene 2FA habilitado',
+  })
+  challengeToken: string;
+}

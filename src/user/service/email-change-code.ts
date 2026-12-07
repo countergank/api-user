@@ -1,10 +1,12 @@
-import { createHash, randomInt } from 'node:crypto';
+import { generateSixDigitCode, hashSixDigitCode, isSixDigitCodeValid } from '../../common/utils/six-digit-code';
 
 /**
  * Identity-proof code policy for `POST /users/change-email` (S10, S11).
  *
  * The code is short on purpose — it has to be retyped from a mailbox — so the
- * real protection is the attempt budget and the expiry, not the entropy.
+ * real protection is the attempt budget and the expiry, not the entropy. The
+ * drawing and hashing scheme is shared with the second-factor fallback (#569,
+ * S2): both families want the same primitives under their own policy.
  */
 export const EMAIL_CHANGE_CODE_LENGTH = 6;
 export const EMAIL_CHANGE_CODE_TTL_MS = 10 * 60 * 1000;
@@ -17,29 +19,17 @@ export const EMAIL_REVERT_WINDOW_MS = 72 * 60 * 60 * 1000;
 /** Confirmation window of the existing token sent to the new address (S3). */
 export const EMAIL_CHANGE_CONFIRMATION_TTL_MS = 24 * 60 * 60 * 1000;
 
-/**
- * Six random digits from the CSPRNG. `randomInt` is uniform and cryptographically
- * secure, unlike `Math.random`, and leading zeros are preserved by `padStart`.
- */
+/** Six random digits from the CSPRNG, seeded leading zeros included (S2). */
 export function generateEmailChangeCode(): string {
-  return randomInt(0, 10 ** EMAIL_CHANGE_CODE_LENGTH)
-    .toString()
-    .padStart(EMAIL_CHANGE_CODE_LENGTH, '0');
+  return generateSixDigitCode();
 }
 
-/**
- * sha256 of the code salted with the user id (S2).
- *
- * The user id is the salt: it keeps two users that happen to draw the same code
- * from sharing a hash, and it stops an attacker holding a database dump from
- * matching a rainbow table against the six digits. The plaintext code never
- * reaches the document.
- */
+/** sha256 of the code salted with the user id (S2). */
 export function hashEmailChangeCode(code: string, userId: string): string {
-  return createHash('sha256').update(`${userId}:${code}`).digest('hex');
+  return hashSixDigitCode(code, userId);
 }
 
-/** Constant-time-ish comparison is unnecessary: the hash is not a secret oracle. */
+/** Compares a submitted code against the stored hash of the same user (S2). */
 export function isEmailChangeCodeValid(code: string, userId: string, hash: string): boolean {
-  return hashEmailChangeCode(code, userId) === hash;
+  return isSixDigitCodeValid(code, userId, hash);
 }

@@ -218,6 +218,7 @@ export class UserService {
       includePassword?: boolean;
       includeTwoFactorSecret?: boolean;
       includeRecoveryCodeHashes?: boolean;
+      includeTwoFactorEmailCode?: boolean;
     },
   ): Promise<User> {
     const user: User = await this.userRepository.findById(id, opts);
@@ -341,6 +342,41 @@ export class UserService {
    */
   async restoreRecoveryCode(id: string, hash: string): Promise<void> {
     const updated = await this.userRepository.restoreRecoveryCode(id, hash);
+    if (!updated) {
+      throw DomainError.fromKind('USER_NOT_FOUND');
+    }
+    this.invalidateUserCache(id);
+  }
+
+  /**
+   * Consumes the emailed second-factor code atomically (filter + `$unset` in a
+   * single server-side write), so an expired, already-spent or concurrently
+   * consumed code matches nothing.
+   *
+   * @returns whether the code was consumed.
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async consumeTwoFactorEmailCode(id: string, hash: string): Promise<boolean> {
+    const updated = await this.userRepository.consumeTwoFactorEmailCode(id, hash);
+    if (updated === null) {
+      const exists = await this.userRepository.findById(id);
+      if (!exists) {
+        throw DomainError.fromKind('USER_NOT_FOUND');
+      }
+      return false;
+    }
+    this.invalidateUserCache(id);
+    return true;
+  }
+
+  /**
+   * Re-arms a consumed emailed code after a lost challenge claim, so the code
+   * does not die with the losing submission (challenge-claim compensation).
+   *
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async restoreTwoFactorEmailCode(id: string, hash: string, expires: Date): Promise<void> {
+    const updated = await this.userRepository.restoreTwoFactorEmailCode(id, hash, expires);
     if (!updated) {
       throw DomainError.fromKind('USER_NOT_FOUND');
     }
