@@ -293,7 +293,10 @@ export class TwoFactorChallengeService {
 
     if (!hash || !expires || expires < new Date() || attempts >= TWO_FACTOR_EMAIL_CODE_MAX_ATTEMPTS) {
       if (hash) {
-        await this.clearEmailCode(user.id);
+        // Matched on this hash: a send that minted a newer code while this
+        // submission was in flight must not lose it (review
+        // R4-email-code-clear-race).
+        await this.userService.clearTwoFactorEmailCode(user.id, hash);
       }
       return false;
     }
@@ -305,7 +308,7 @@ export class TwoFactorChallengeService {
       // R3-email-attempt-budget-race).
       const failedAttempts = await this.userService.incrementTwoFactorEmailCodeAttempts(user.id);
       if (failedAttempts >= TWO_FACTOR_EMAIL_CODE_MAX_ATTEMPTS) {
-        await this.clearEmailCode(user.id);
+        await this.userService.clearTwoFactorEmailCode(user.id, hash);
       }
       return false;
     }
@@ -313,14 +316,6 @@ export class TwoFactorChallengeService {
     return this.userService.consumeTwoFactorEmailCode(user.id, hash);
   }
 
-  /**
-   * Destroys the emailed code (single use, exhausted or expired). The last send
-   * timestamp survives: it is what holds the 60 s resend throttle (S4).
-   */
-  private async clearEmailCode(userId: string): Promise<void> {
-    await this.userService.unsetFields(userId, ['twoFactorEmailCodeHash', 'twoFactorEmailCodeExpires']);
-    await this.userService.update(userId, { twoFactorEmailCodeAttempts: 0 });
-  }
 
   private async settleWithTotp(user: User, code: string): Promise<boolean> {
     if (!user.twoFactorSecret) {

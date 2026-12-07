@@ -371,14 +371,37 @@ export class UserService {
 
   /**
    * Re-arms a consumed emailed code after a lost challenge claim, so the code
-   * does not die with the losing submission (challenge-claim compensation).
+   * does not die with the losing submission (challenge-claim compensation). A
+   * send that already minted a newer code wins; this call is then a no-op.
    *
    * @throws DomainError USER_NOT_FOUND for an unknown id.
    */
   async restoreTwoFactorEmailCode(id: string, hash: string, expires: Date): Promise<void> {
     const updated = await this.userRepository.restoreTwoFactorEmailCode(id, hash, expires);
-    if (!updated) {
-      throw DomainError.fromKind('USER_NOT_FOUND');
+    if (updated === null) {
+      const exists = await this.userRepository.findById(id);
+      if (!exists) {
+        throw DomainError.fromKind('USER_NOT_FOUND');
+      }
+      return;
+    }
+    this.invalidateUserCache(id);
+  }
+
+  /**
+   * Destroys an emailed code only while that exact hash is still the stored
+   * one, so a clear racing a fresh send never deletes the newer code.
+   *
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async clearTwoFactorEmailCode(id: string, hash: string): Promise<void> {
+    const updated = await this.userRepository.clearTwoFactorEmailCode(id, hash);
+    if (updated === null) {
+      const exists = await this.userRepository.findById(id);
+      if (!exists) {
+        throw DomainError.fromKind('USER_NOT_FOUND');
+      }
+      return;
     }
     this.invalidateUserCache(id);
   }

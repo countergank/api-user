@@ -353,11 +353,42 @@ export class UserRepository implements OnApplicationBootstrap {
    * committed but a concurrent submission won the challenge, so the code must
    * not die with the losing submission (#568 R1, applied to #569).
    *
-   * @returns the updated user, or `null` when the document does not exist.
+   * The write only applies while no code is stored: a send that minted a fresh
+   * code in the meantime wins, and re-arming the stale one would replace it.
+   *
+   * @returns the updated user, or `null` when a newer code is already stored.
    */
   async restoreTwoFactorEmailCode(id: string, hash: string, expires: Date): Promise<User | null> {
     return this.userModel
-      .findByIdAndUpdate(id, { $set: { twoFactorEmailCodeHash: hash, twoFactorEmailCodeExpires: expires } }, { new: true })
+      .findOneAndUpdate(
+        {
+          _id: id,
+          $or: [{ twoFactorEmailCodeHash: { $exists: false } }, { twoFactorEmailCodeHash: null }],
+        },
+        { $set: { twoFactorEmailCodeHash: hash, twoFactorEmailCodeExpires: expires } },
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
+   * Destroys the emailed code only while the stored hash is still the one the
+   * caller evaluated (#569 review R4-email-code-clear-race). An unconditional
+   * unset would delete a code a concurrent send had just minted, telling the
+   * user a code was mailed that no longer exists.
+   *
+   * @returns the updated user, or `null` when that code is no longer stored.
+   */
+  async clearTwoFactorEmailCode(id: string, hash: string): Promise<User | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        { _id: id, twoFactorEmailCodeHash: hash },
+        {
+          $unset: { twoFactorEmailCodeHash: 1, twoFactorEmailCodeExpires: 1 },
+          $set: { twoFactorEmailCodeAttempts: 0 },
+        },
+        { new: true },
+      )
       .exec();
   }
 
