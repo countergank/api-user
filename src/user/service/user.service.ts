@@ -384,6 +384,45 @@ export class UserService {
   }
 
   /**
+   * Issues a new emailed second-factor code through the atomic conditional
+   * write: concurrent senders cannot both pass the resend throttle.
+   *
+   * @returns whether this caller minted the code; `false` means the throttle
+   * window is still open for that user.
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async issueTwoFactorEmailCode(
+    id: string,
+    data: { hash: string; expires: Date; sentAt: Date; windowStart: Date },
+  ): Promise<boolean> {
+    const updated = await this.userRepository.issueTwoFactorEmailCode(id, data);
+    if (updated === null) {
+      const exists = await this.userRepository.findById(id);
+      if (!exists) {
+        throw DomainError.fromKind('USER_NOT_FOUND');
+      }
+      return false;
+    }
+    this.invalidateUserCache(id);
+    return true;
+  }
+
+  /**
+   * Counts one failed emailed-code validation atomically and returns the
+   * server-side count, which is what the budget is measured against.
+   *
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async incrementTwoFactorEmailCodeAttempts(id: string): Promise<number> {
+    const updated = await this.userRepository.incrementTwoFactorEmailCodeAttempts(id);
+    if (!updated) {
+      throw DomainError.fromKind('USER_NOT_FOUND');
+    }
+    this.invalidateUserCache(id);
+    return updated.twoFactorEmailCodeAttempts ?? 0;
+  }
+
+  /**
    * Replaces the whole recovery-code set in one write; every previous code
    * stops being valid by construction.
    *

@@ -142,25 +142,25 @@ export class TwoFactorChallengeService {
     }
 
     const now = Date.now();
+    const code = generateTwoFactorEmailCode();
+    const expires = new Date(now + TWO_FACTOR_EMAIL_CODE_TTL_MS);
+
     // S4: one code per minute, measured from the last *send*, so a failed
-    // validation cannot let the caller mint a fresh attempt budget.
-    if (
-      user.twoFactorEmailCodeSentAt &&
-      now - user.twoFactorEmailCodeSentAt.getTime() < TWO_FACTOR_EMAIL_CODE_RESEND_INTERVAL_MS
-    ) {
+    // validation cannot let the caller mint a fresh attempt budget. The
+    // throttle and the issue share one conditional write: a check followed by
+    // an unconditional save would let concurrent requests all pass the window
+    // and each mail a code (review R4-email-code-throttle-toctou).
+    const issued = await this.userService.issueTwoFactorEmailCode(userId, {
+      hash: hashTwoFactorEmailCode(code, userId),
+      expires,
+      sentAt: new Date(now),
+      windowStart: new Date(now - TWO_FACTOR_EMAIL_CODE_RESEND_INTERVAL_MS),
+    });
+    if (!issued) {
       throw DomainError.fromKind('VALIDATION_ERROR', {
         message: 'A second-factor code was sent recently, please wait before requesting a new one',
       });
     }
-
-    const code = generateTwoFactorEmailCode();
-    const expires = new Date(now + TWO_FACTOR_EMAIL_CODE_TTL_MS);
-    await this.userService.update(userId, {
-      twoFactorEmailCodeHash: hashTwoFactorEmailCode(code, userId),
-      twoFactorEmailCodeExpires: expires,
-      twoFactorEmailCodeAttempts: 0,
-      twoFactorEmailCodeSentAt: new Date(now),
-    });
 
     return { userId: user.id, email: user.email, name: user.name, code, expires };
   }
@@ -299,11 +299,13 @@ export class TwoFactorChallengeService {
     }
 
     if (!isTwoFactorEmailCodeValid(code, user.id, hash)) {
-      const failedAttempts = attempts + 1;
+      // The budget is counted by the server, never from the value this read
+      // returned: a read-modify-write here would let concurrent wrong
+      // submissions collapse into one increment (review
+      // R3-email-attempt-budget-race).
+      const failedAttempts = await this.userService.incrementTwoFactorEmailCodeAttempts(user.id);
       if (failedAttempts >= TWO_FACTOR_EMAIL_CODE_MAX_ATTEMPTS) {
         await this.clearEmailCode(user.id);
-      } else {
-        await this.userService.update(user.id, { twoFactorEmailCodeAttempts: failedAttempts });
       }
       return false;
     }

@@ -309,6 +309,30 @@ describe('TwoFactor email code fallback (e2e)', () => {
       const burnt = await submitCode(challengeToken, code).expect(401);
       expect(burnt.body.code).toBe('UA-AUTH-014');
     });
+
+    it('counts concurrent wrong submissions individually, so the budget cannot be lost (review R3)', async () => {
+      const user = await registerTwoFactorUser();
+      const challengeToken = await pendingChallenge(user);
+      await requestEmailCode(challengeToken).expect(200);
+      const code = mailbox.last.code;
+
+      // Five wrong codes fired together: a read-modify-write budget would let
+      // them read the same count and collapse into a single increment, leaving
+      // the code alive after the budget was spent.
+      const submissions = await Promise.all(
+        Array.from({ length: 5 }, () => submitCode(challengeToken, wrongCodeFor(user.secret))),
+      );
+      for (const submission of submissions) {
+        expect(submission.status).toBe(401);
+      }
+
+      const state = await codeState(user.userId);
+      expect(state.hash).toBeUndefined();
+      expect(state.expires).toBeUndefined();
+
+      const burnt = await submitCode(challengeToken, code).expect(401);
+      expect(burnt.body.code).toBe('UA-AUTH-014');
+    });
   });
 
   describe('resend throttle (S4)', () => {
@@ -320,6 +344,20 @@ describe('TwoFactor email code fallback (e2e)', () => {
       const throttled = await requestEmailCode(challengeToken).expect(400);
 
       expect(throttled.body.code).toBe('UA-COM-005');
+      expect(mailbox.received).toHaveLength(1);
+    });
+
+    it('mails exactly one code when two sends race (review R4)', async () => {
+      const user = await registerTwoFactorUser();
+      const challengeToken = await pendingChallenge(user);
+
+      // A check-then-save throttle would let both requests pass the window and
+      // mail a code each; the conditional write admits exactly one.
+      const results = await Promise.all([requestEmailCode(challengeToken), requestEmailCode(challengeToken)]);
+
+      expect(results.map((result) => result.status).sort()).toEqual([200, 400]);
+      const rejected = results.find((result) => result.status === 400);
+      expect(rejected.body.code).toBe('UA-COM-005');
       expect(mailbox.received).toHaveLength(1);
     });
 

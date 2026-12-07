@@ -360,6 +360,56 @@ export class UserRepository implements OnApplicationBootstrap {
   }
 
   /**
+   * Issues a new emailed second-factor code in one conditional write (#569 S1,
+   * S4; review R4-email-code-throttle-toctou).
+   *
+   * The filter only matches when the last send is absent or older than the
+   * window, so concurrent requests cannot both pass the 60 s throttle: the
+   * document serializes them and exactly one mints a code. A null result means
+   * the throttle held, not that the user is missing.
+   *
+   * @returns the updated user, or `null` when a send is still inside the window.
+   */
+  async issueTwoFactorEmailCode(
+    id: string,
+    data: { hash: string; expires: Date; sentAt: Date; windowStart: Date },
+  ): Promise<User | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        {
+          _id: id,
+          $or: [
+            { twoFactorEmailCodeSentAt: { $exists: false } },
+            { twoFactorEmailCodeSentAt: null },
+            { twoFactorEmailCodeSentAt: { $lt: data.windowStart } },
+          ],
+        },
+        {
+          $set: {
+            twoFactorEmailCodeHash: data.hash,
+            twoFactorEmailCodeExpires: data.expires,
+            twoFactorEmailCodeAttempts: 0,
+            twoFactorEmailCodeSentAt: data.sentAt,
+          },
+        },
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
+   * Counts one failed emailed-code validation atomically (#569 S2; review
+   * R3-email-attempt-budget-race). `$inc` is applied by the server, so
+   * concurrent wrong submissions cannot read the same value and collapse into a
+   * single increment: the 5 attempt budget stays exact.
+   *
+   * @returns the updated user, or `null` when the document does not exist.
+   */
+  async incrementTwoFactorEmailCodeAttempts(id: string): Promise<User | null> {
+    return this.userModel.findByIdAndUpdate(id, { $inc: { twoFactorEmailCodeAttempts: 1 } }, { new: true }).exec();
+  }
+
+  /**
    * Counts the unconsumed recovery codes without loading the hash array: the
    * aggregation projects the size on the server instead of fetching every
    * hash to count in memory.
