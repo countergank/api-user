@@ -70,7 +70,14 @@ class FakeRedis {
 
 describe('TwoFactorChallengeService', () => {
   let service: TwoFactorChallengeService;
-  let userService: { findById: jest.Mock; consumeRecoveryCode: jest.Mock; restoreRecoveryCode: jest.Mock };
+  let userService: {
+    findById: jest.Mock;
+    consumeRecoveryCode: jest.Mock;
+    restoreRecoveryCode: jest.Mock;
+    clearTwoFactorEmailCode: jest.Mock;
+    incrementTwoFactorEmailCodeAttempts: jest.Mock;
+    consumeTwoFactorEmailCode: jest.Mock;
+  };
   let redis: FakeRedis;
 
   const baseUser = {
@@ -94,7 +101,14 @@ describe('TwoFactorChallengeService', () => {
   }
 
   beforeEach(() => {
-    userService = { findById: jest.fn(), consumeRecoveryCode: jest.fn(), restoreRecoveryCode: jest.fn() };
+    userService = {
+      findById: jest.fn(),
+      consumeRecoveryCode: jest.fn(),
+      restoreRecoveryCode: jest.fn(),
+      clearTwoFactorEmailCode: jest.fn(),
+      incrementTwoFactorEmailCodeAttempts: jest.fn(),
+      consumeTwoFactorEmailCode: jest.fn(),
+    };
     redis = new FakeRedis();
     service = new TwoFactorChallengeService(
       userService as unknown as UserService,
@@ -190,6 +204,27 @@ describe('TwoFactorChallengeService', () => {
       await expectDomainError(service.verifyChallenge(token, wrongCodeFor(secret)), 'INVALID_TWO_FACTOR_CHALLENGE');
 
       expect(redis.hashes.has(challengeKeyOf(token))).toBe(false);
+    });
+
+    it('clears only the code it evaluated, so a code minted meanwhile survives (review R4-email-code-clear-race)', async () => {
+      const secret = authenticator.generateSecret();
+      const expiredHash = 'hash-of-the-expired-code';
+      const token = await service.startChallenge('user-1');
+      redis.hset(challengeKeyOf(token), 'attempts', TWO_FACTOR_CHALLENGE_ATTEMPTS);
+      userService.findById.mockResolvedValue({
+        ...baseUser,
+        twoFactorSecret: encryptTotpSecret(secret, ENCRYPTION_PASSWORD),
+        twoFactorEmailCodeHash: expiredHash,
+        twoFactorEmailCodeExpires: new Date(Date.now() - 1_000),
+        twoFactorEmailCodeAttempts: 0,
+      });
+
+      await expectDomainError(service.verifyChallenge(token, wrongCodeFor(secret)), 'INVALID_TWO_FACTOR_CODE');
+
+      // The clear is matched on the hash this submission evaluated: an
+      // unconditional unset would delete a code a concurrent send just minted.
+      expect(userService.clearTwoFactorEmailCode).toHaveBeenCalledTimes(1);
+      expect(userService.clearTwoFactorEmailCode).toHaveBeenCalledWith('user-1', expiredHash);
     });
 
     it('lets only one of two concurrent valid submissions claim the challenge', async () => {

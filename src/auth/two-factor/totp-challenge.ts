@@ -7,6 +7,15 @@ import { RedisService } from '../../config/redis';
 import { User } from '../../user/entities/user.entity';
 import { UserService } from '../../user/service/user.service';
 import { RECOVERY_CODE_LENGTH, deriveRecoveryCodeHmacKey, hashRecoveryCode } from './recovery-code';
+import {
+  TWO_FACTOR_EMAIL_CODE_MAX_ATTEMPTS,
+  TWO_FACTOR_EMAIL_CODE_RESEND_INTERVAL_MS,
+  TWO_FACTOR_EMAIL_CODE_TTL_MS,
+  generateTwoFactorEmailCode,
+  hashTwoFactorEmailCode,
+  isTwoFactorEmailCodeShape,
+  isTwoFactorEmailCodeValid,
+} from './email-code';
 import { decryptTotpSecret } from './totp-cipher';
 
 /** Wrong codes allowed against one challenge, the valid attempt included. */
@@ -19,6 +28,20 @@ const CHALLENGE_KEY_PREFIX = '2fa:challenge:';
 
 /** Symmetric TOTP time tolerance in time steps (one step of 30 s each side). */
 const TOTP_WINDOW_STEPS = 1;
+
+/** Which factor settled a submission, for the compensation after a lost claim. */
+type SettledFactor = 'totp' | 'recovery' | 'email';
+
+export interface PendingEmailCode {
+  /** Owner of the pending challenge, for the audit-free email event. */
+  userId: string;
+  /** Verified address the code is mailed to. */
+  email: string;
+  name: string;
+  /** Plaintext code, handed to the caller in memory only — never persisted. */
+  code: string;
+  expires: Date;
+}
 
 // challenge:consume — burns one budget unit atomically: nil for a missing
 // challenge, -1 once the budget is spent (the key dies with it), otherwise
@@ -87,11 +110,68 @@ export class TwoFactorChallengeService {
   }
 
   /**
-   * Settles a pending challenge with a TOTP code or a recovery code.
+   * Issues the emailed fallback code for a pending challenge (#569 S1, S2, S4,
+   * S5). The challenge token is the proof: it is read without spending a budget
+   * unit, so a rejected request leaves the pending login intact.
    *
    * @param {string} token - Plaintext challenge token issued by startChallenge.
-   * @param {string} code - TOTP code from the authenticator app, or a
-   * one-time recovery code.
+   * @returns {Promise<PendingEmailCode>} Recipient, plaintext code and expiry.
+   * @throws {DomainError} INVALID_TWO_FACTOR_CHALLENGE when the challenge is
+   * unknown or expired.
+   * @throws {DomainError} TWO_FACTOR_NOT_ENROLLED when the factor was disabled
+   * while the challenge was pending (S5).
+   * @throws {DomainError} VALIDATION_ERROR when the account email is not
+   * verified (codes never reach an unproved address) or a code was sent less
+   * than 60 s ago (S4).
+   */
+  async requestEmailCode(token: string): Promise<PendingEmailCode> {
+    const userId = await this.pendingChallengeUserId(token);
+    const user = await this.userService.findById(userId);
+
+    // S5: a factor disabled while the challenge is pending mails nothing.
+    if (!user.twoFactorEnabled) {
+      throw DomainError.fromKind('TWO_FACTOR_NOT_ENROLLED');
+    }
+
+    // Non-objective of #569: an address that still carries the verification
+    // token was never proved by its owner, so it must not receive a code.
+    if (user.emailVerificationToken) {
+      throw DomainError.fromKind('VALIDATION_ERROR', {
+        message: 'The account email is not verified, so no second-factor code can be sent to it',
+      });
+    }
+
+    const now = Date.now();
+    const code = generateTwoFactorEmailCode();
+    const expires = new Date(now + TWO_FACTOR_EMAIL_CODE_TTL_MS);
+
+    // S4: one code per minute, measured from the last *send*, so a failed
+    // validation cannot let the caller mint a fresh attempt budget. The
+    // throttle and the issue share one conditional write: a check followed by
+    // an unconditional save would let concurrent requests all pass the window
+    // and each mail a code (review R4-email-code-throttle-toctou).
+    const issued = await this.userService.issueTwoFactorEmailCode(userId, {
+      hash: hashTwoFactorEmailCode(code, userId),
+      expires,
+      sentAt: new Date(now),
+      windowStart: new Date(now - TWO_FACTOR_EMAIL_CODE_RESEND_INTERVAL_MS),
+    });
+    if (!issued) {
+      throw DomainError.fromKind('VALIDATION_ERROR', {
+        message: 'A second-factor code was sent recently, please wait before requesting a new one',
+      });
+    }
+
+    return { userId: user.id, email: user.email, name: user.name, code, expires };
+  }
+
+  /**
+   * Settles a pending challenge with a TOTP code, a recovery code or the
+   * emailed fallback code.
+   *
+   * @param {string} token - Plaintext challenge token issued by startChallenge.
+   * @param {string} code - TOTP code from the authenticator app, a one-time
+   * recovery code, or the six-digit code delivered by email.
    * @returns {Promise<string>} userId of the challenge owner, for token minting.
    * @throws {DomainError} INVALID_TWO_FACTOR_CHALLENGE when the challenge is
    * unknown, expired, exhausted, claimed by a concurrent submission, or its
@@ -112,6 +192,7 @@ export class TwoFactorChallengeService {
     const user = await this.userService.findById(consumed[0], {
       includeTwoFactorSecret: true,
       includeRecoveryCodeHashes: true,
+      includeTwoFactorEmailCode: true,
     });
     // An enabled factor with neither a secret nor a recovery set is a broken
     // state; like a disabled factor, it kills the challenge instead of
@@ -125,37 +206,116 @@ export class TwoFactorChallengeService {
       throw DomainError.fromKind('INVALID_TWO_FACTOR_CHALLENGE');
     }
 
-    const settledWithTotp = await this.settleWithTotp(user, code);
-    if (!settledWithTotp && code.length !== RECOVERY_CODE_LENGTH) {
-      // Not the recovery-code shape: no settlement query can match, so the
-      // wrong-code error skips the store roundtrip entirely.
+    const factor = await this.settleFactor(user, code);
+    if (!factor) {
       throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
-    }
-    let consumedRecoveryCode = false;
-    if (!settledWithTotp) {
-      consumedRecoveryCode = await this.settleWithRecoveryCode(user, code);
-      if (!consumedRecoveryCode) {
-        throw DomainError.fromKind('INVALID_TWO_FACTOR_CODE');
-      }
     }
 
     const claimed = (await client.eval(CLAIM_CHALLENGE_SCRIPT, 1, key)) as string | null;
     if (claimed === null) {
-      if (consumedRecoveryCode) {
-        // Give the burned code back: a concurrent submission already claimed
-        // the challenge, so this code must stay live instead of dying with the
-        // losing submission. A concurrent regenerate could theoretically
-        // re-add a stale-set hash; losing a code permanently to a double
-        // submit is the worse and far more common failure.
-        await this.userService.restoreRecoveryCode(
-          user.id,
-          hashRecoveryCode(code, user.id, this.recoveryCodeKey),
-        );
-      }
+      // A concurrent submission already claimed the challenge: give the burned
+      // fallback code back instead of letting it die with the losing
+      // submission. A concurrent regenerate or a fresh send could theoretically
+      // re-arm a stale value; losing a one-time code permanently to a double
+      // submit is the worse and far more common failure.
+      await this.restoreFallbackFactor(user, code, factor);
       throw DomainError.fromKind('INVALID_TWO_FACTOR_CHALLENGE');
     }
     return user.id;
   }
+
+  /**
+   * Settles the submission with whichever factor its shape belongs to: the TOTP
+   * of the active secret first (the primary channel), then the ten-character
+   * recovery code or, for six digits, the emailed fallback (#569 S3).
+   *
+   * @returns the factor that settled, or `null` when none did.
+   */
+  private async settleFactor(user: User, code: string): Promise<SettledFactor | null> {
+    if (await this.settleWithTotp(user, code)) {
+      return 'totp';
+    }
+    if (code.length === RECOVERY_CODE_LENGTH) {
+      return (await this.settleWithRecoveryCode(user, code)) ? 'recovery' : null;
+    }
+    return (await this.settleWithEmailCode(user, code)) ? 'email' : null;
+  }
+
+  /**
+   * Re-arms the fallback code a losing submission consumed. TOTP is not
+   * consumed at all, so it has nothing to restore.
+   */
+  private async restoreFallbackFactor(user: User, code: string, factor: SettledFactor): Promise<void> {
+    if (factor === 'recovery') {
+      await this.userService.restoreRecoveryCode(
+        user.id,
+        hashRecoveryCode(code, user.id, this.recoveryCodeKey),
+      );
+      return;
+    }
+    if (factor === 'email' && user.twoFactorEmailCodeHash && user.twoFactorEmailCodeExpires) {
+      await this.userService.restoreTwoFactorEmailCode(
+        user.id,
+        user.twoFactorEmailCodeHash,
+        user.twoFactorEmailCodeExpires,
+      );
+    }
+  }
+
+  /**
+   * Resolves the owner of a pending challenge without spending a budget unit,
+   * for flows that need the challenge as proof but must not consume it.
+   */
+  private async pendingChallengeUserId(token: string): Promise<string> {
+    const userId = await this.redisService.getClient().hget(this.challengeKey(token), 'userId');
+    if (!userId) {
+      throw DomainError.fromKind('INVALID_TWO_FACTOR_CHALLENGE');
+    }
+    return userId;
+  }
+
+  /**
+   * Verifies and consumes the emailed code (#569 S2, S3).
+   *
+   * Every failure counts against the 5 attempt budget and destroys the code
+   * once it is spent, so a leaked hash cannot be brute-forced later. A valid
+   * code is consumed by the same atomic write that matches it, so two
+   * concurrent submissions cannot both settle.
+   */
+  private async settleWithEmailCode(user: User, code: string): Promise<boolean> {
+    if (!isTwoFactorEmailCodeShape(code)) {
+      return false;
+    }
+
+    const hash = user.twoFactorEmailCodeHash;
+    const expires = user.twoFactorEmailCodeExpires;
+    const attempts = user.twoFactorEmailCodeAttempts ?? 0;
+
+    if (!hash || !expires || expires < new Date() || attempts >= TWO_FACTOR_EMAIL_CODE_MAX_ATTEMPTS) {
+      if (hash) {
+        // Matched on this hash: a send that minted a newer code while this
+        // submission was in flight must not lose it (review
+        // R4-email-code-clear-race).
+        await this.userService.clearTwoFactorEmailCode(user.id, hash);
+      }
+      return false;
+    }
+
+    if (!isTwoFactorEmailCodeValid(code, user.id, hash)) {
+      // The budget is counted by the server, never from the value this read
+      // returned: a read-modify-write here would let concurrent wrong
+      // submissions collapse into one increment (review
+      // R3-email-attempt-budget-race).
+      const failedAttempts = await this.userService.incrementTwoFactorEmailCodeAttempts(user.id);
+      if (failedAttempts >= TWO_FACTOR_EMAIL_CODE_MAX_ATTEMPTS) {
+        await this.userService.clearTwoFactorEmailCode(user.id, hash);
+      }
+      return false;
+    }
+
+    return this.userService.consumeTwoFactorEmailCode(user.id, hash);
+  }
+
 
   private async settleWithTotp(user: User, code: string): Promise<boolean> {
     if (!user.twoFactorSecret) {

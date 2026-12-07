@@ -246,6 +246,34 @@ export class AuthService {
     return this.generateAuthResponse(user, undefined, session);
   }
 
+  /**
+   * Mails the emailed second-factor fallback code for a pending challenge
+   * (#569 S1): the way in for a user who has neither the authenticator app nor
+   * a recovery code.
+   *
+   * The challenge token is the proof — same as the TOTP challenge — so no
+   * session is required. The plaintext code never reaches the response, the
+   * audit trail or the logs: it travels only to the mail listener.
+   *
+   * @param {string} challengeToken - Plaintext token returned by login.
+   * @param {string} lang - Request language for the email.
+   * @throws {DomainError} INVALID_TWO_FACTOR_CHALLENGE when the challenge is
+   * unknown or expired; TWO_FACTOR_NOT_ENROLLED when the factor was disabled
+   * while pending; VALIDATION_ERROR on an unverified address or inside the
+   * resend throttle.
+   */
+  async requestTwoFactorEmailCode(challengeToken: string, lang?: string): Promise<void> {
+    const pending = await this.twoFactorChallenge.requestEmailCode(challengeToken);
+    this.eventEmitter.emit(EmailEvents.TWO_FACTOR_EMAIL_CODE_REQUESTED, {
+      userId: pending.userId,
+      email: pending.email,
+      name: pending.name,
+      code: pending.code,
+      expiresAt: pending.expires,
+      lang,
+    });
+  }
+
   async validateUser(userId: string): Promise<User | null> {
     const cacheKey = `user:${userId}`;
 

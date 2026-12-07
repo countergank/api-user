@@ -24,6 +24,7 @@ import {
   EnrollTwoFactorResponse,
   RegenerateRecoveryCodesRequest,
   RegenerateRecoveryCodesResponse,
+  TwoFactorEmailCodeRequest,
 } from './examples/two-factor.examples';
 
 const RateLimitResponse = {
@@ -166,5 +167,33 @@ export function ApplyDisableTwoFactorDoc() {
     }),
     ApiInternalServerErrorResponse({ description: 'Internal Server Error', type: InternalErrorDTO }),
     ApiResponse(RateLimitResponse),
+  );
+}
+
+export function ApplyTwoFactorEmailCodeDoc() {
+  return applyDecorators(
+    ApiOperation({
+      summary: 'Solicitar el código de respaldo por email del segundo factor',
+      description:
+        'Envía un código de 6 dígitos al email verificado de la cuenta para completar un challenge pendiente cuando ' +
+        'el usuario no tiene la app autenticadora ni códigos de recuperación. Sin Bearer token: el challengeToken ' +
+        'del POST /auth/login es la prueba. El código se guarda hasheado con salt de usuario, vence en 10 minutos, ' +
+        'admite 5 intentos y el reenvío tiene un throttle de 60 s. El código nunca viaja en la respuesta.',
+    }),
+    ApiExtraModels(TwoFactorEmailCodeRequest),
+    ApiResponse({
+      status: 200,
+      description: 'Código de respaldo enviado al email de la cuenta',
+      schema: { example: { message: 'Backup code sent to the account email' } },
+    }),
+    ApiBadRequestResponse({
+      description:
+        'Body inválido, email de la cuenta sin verificar o reenvío dentro del throttle de 60 s (UA-COM-005), ' +
+        'o segundo factor que ya no está activo para la cuenta (400 UA-AUTH-012)',
+    }),
+    ApiUnauthorizedResponse({ description: 'Challenge inválido o expirado (UA-AUTH-014)' }),
+    ApiInternalServerErrorResponse({ description: 'Internal Server Error', type: InternalErrorDTO }),
+    ApiResponse(RateLimitResponse),
+    ApiBody({ schema: { $ref: getSchemaPath(TwoFactorEmailCodeRequest) } }),
   );
 }

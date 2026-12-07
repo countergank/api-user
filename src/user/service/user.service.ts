@@ -218,6 +218,7 @@ export class UserService {
       includePassword?: boolean;
       includeTwoFactorSecret?: boolean;
       includeRecoveryCodeHashes?: boolean;
+      includeTwoFactorEmailCode?: boolean;
     },
   ): Promise<User> {
     const user: User = await this.userRepository.findById(id, opts);
@@ -345,6 +346,103 @@ export class UserService {
       throw DomainError.fromKind('USER_NOT_FOUND');
     }
     this.invalidateUserCache(id);
+  }
+
+  /**
+   * Consumes the emailed second-factor code atomically (filter + `$unset` in a
+   * single server-side write), so an expired, already-spent or concurrently
+   * consumed code matches nothing.
+   *
+   * @returns whether the code was consumed.
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async consumeTwoFactorEmailCode(id: string, hash: string): Promise<boolean> {
+    const updated = await this.userRepository.consumeTwoFactorEmailCode(id, hash);
+    if (updated === null) {
+      const exists = await this.userRepository.findById(id);
+      if (!exists) {
+        throw DomainError.fromKind('USER_NOT_FOUND');
+      }
+      return false;
+    }
+    this.invalidateUserCache(id);
+    return true;
+  }
+
+  /**
+   * Re-arms a consumed emailed code after a lost challenge claim, so the code
+   * does not die with the losing submission (challenge-claim compensation). A
+   * send that already minted a newer code wins; this call is then a no-op.
+   *
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async restoreTwoFactorEmailCode(id: string, hash: string, expires: Date): Promise<void> {
+    const updated = await this.userRepository.restoreTwoFactorEmailCode(id, hash, expires);
+    if (updated === null) {
+      const exists = await this.userRepository.findById(id);
+      if (!exists) {
+        throw DomainError.fromKind('USER_NOT_FOUND');
+      }
+      return;
+    }
+    this.invalidateUserCache(id);
+  }
+
+  /**
+   * Destroys an emailed code only while that exact hash is still the stored
+   * one, so a clear racing a fresh send never deletes the newer code.
+   *
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async clearTwoFactorEmailCode(id: string, hash: string): Promise<void> {
+    const updated = await this.userRepository.clearTwoFactorEmailCode(id, hash);
+    if (updated === null) {
+      const exists = await this.userRepository.findById(id);
+      if (!exists) {
+        throw DomainError.fromKind('USER_NOT_FOUND');
+      }
+      return;
+    }
+    this.invalidateUserCache(id);
+  }
+
+  /**
+   * Issues a new emailed second-factor code through the atomic conditional
+   * write: concurrent senders cannot both pass the resend throttle.
+   *
+   * @returns whether this caller minted the code; `false` means the throttle
+   * window is still open for that user.
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async issueTwoFactorEmailCode(
+    id: string,
+    data: { hash: string; expires: Date; sentAt: Date; windowStart: Date },
+  ): Promise<boolean> {
+    const updated = await this.userRepository.issueTwoFactorEmailCode(id, data);
+    if (updated === null) {
+      const exists = await this.userRepository.findById(id);
+      if (!exists) {
+        throw DomainError.fromKind('USER_NOT_FOUND');
+      }
+      return false;
+    }
+    this.invalidateUserCache(id);
+    return true;
+  }
+
+  /**
+   * Counts one failed emailed-code validation atomically and returns the
+   * server-side count, which is what the budget is measured against.
+   *
+   * @throws DomainError USER_NOT_FOUND for an unknown id.
+   */
+  async incrementTwoFactorEmailCodeAttempts(id: string): Promise<number> {
+    const updated = await this.userRepository.incrementTwoFactorEmailCodeAttempts(id);
+    if (!updated) {
+      throw DomainError.fromKind('USER_NOT_FOUND');
+    }
+    this.invalidateUserCache(id);
+    return updated.twoFactorEmailCodeAttempts ?? 0;
   }
 
   /**

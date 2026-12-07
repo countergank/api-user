@@ -76,7 +76,8 @@
     "email_change_reverted_subject": "A mudança de email foi revertida",
     "email_change_admin_notice_subject": "Um administrador iniciou a mudança de email da sua conta",
     "email_change_canceled_subject": "A mudança de email pendente foi cancelada",
-    "two_factor_disabled_subject": "O segundo fator da sua conta foi desativado"
+    "two_factor_disabled_subject": "O segundo fator da sua conta foi desativado",
+    "two_factor_email_code_subject": "Seu código de backup para entrar"
   },
   "messages": {
     "welcome": "Bem-vindo, {{username}}!",
@@ -99,7 +100,8 @@
     "sessions_revoked_all": "Todas as sessões do usuário foram encerradas",
     "translations_reloaded": "Traduções recarregadas do MongoDB",
     "email_change_code_sent": "Código de verificação enviado para o email atual",
-    "email_change_reverted": "Mudança de email revertida com sucesso"
+    "email_change_reverted": "Mudança de email revertida com sucesso",
+    "two_factor_email_code_sent": "Código de backup enviado para o email da conta"
   },
   "rbac": {
     "admin": "Administrador com acesso total",

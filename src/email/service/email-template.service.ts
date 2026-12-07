@@ -100,6 +100,13 @@ const DEFAULT_TEMPLATES: DefaultTemplate[] = [
     variables: ['userName', 'canceledEmail'],
   },
   {
+    slug: 'two-factor-email-code',
+    name: 'Two-Factor Email Code',
+    subject: 'Tu código de respaldo para iniciar sesión',
+    contentFile: 'two-factor-email-code.html',
+    variables: ['userName', 'code'],
+  },
+  {
     slug: 'two-factor-disabled',
     name: 'Two-Factor Disabled Notice',
     subject: 'El segundo factor de tu cuenta fue desactivado',

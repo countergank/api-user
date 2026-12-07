@@ -15,6 +15,7 @@ import {
   ApplyLogoutDoc,
   ApplyChallengeTwoFactorDoc,
   ApplyMeDoc,
+  ApplyTwoFactorEmailCodeDoc,
   ApplyRefreshDoc,
   ApplyRegisterDoc,
   ApplyResendVerificationDoc,
@@ -29,6 +30,7 @@ import { ChallengeTwoFactorDTO } from './dto/challenge-two-factor.dto';
 import { LoginDTO } from './dto/login.dto';
 import { MeResponseDTO } from './dto/me-response.dto';
 import { RegisterUserDTO } from './dto/register-user.dto';
+import { TwoFactorEmailCodeDTO } from './dto/two-factor-email-code.dto';
 import { RevertEmailChangeDTO } from './dto/revert-email-change.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { ActiveSessionService } from '../session/active-session.service';
@@ -96,6 +98,21 @@ export class AuthController {
   })
   async challengeTwoFactor(@Body() dto: ChallengeTwoFactorDTO, @SessionContextParam() session: SessionContext) {
     return this.authService.completeTwoFactorChallenge(dto.challengeToken, dto.code, session);
+  }
+
+  @Post('2fa/email-code')
+  @HttpCode(200)
+  @ApplyTwoFactorEmailCodeDoc()
+  @AuditAction({
+    action: 'auth.2fa.email-code',
+    resource: 'auth',
+    // The challenge token and the mailed code are proofs, not audit material:
+    // only the request event is recorded.
+    getBefore: () => ({ twoFactorEmailCodeRequested: true }),
+  })
+  async requestTwoFactorEmailCode(@Body() dto: TwoFactorEmailCodeDTO, @RequestLang() lang: string | undefined) {
+    await this.authService.requestTwoFactorEmailCode(dto.challengeToken, lang);
+    return { message: await this.t('messages.two_factor_email_code_sent', lang) };
   }
 
   @Post('forgot-password')

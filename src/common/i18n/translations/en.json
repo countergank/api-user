@@ -77,7 +77,8 @@
     "email_change_reverted_subject": "The email change was reverted",
     "email_change_admin_notice_subject": "An administrator started an email change on your account",
     "email_change_canceled_subject": "The pending email change was canceled",
-    "two_factor_disabled_subject": "The second factor of your account was disabled"
+    "two_factor_disabled_subject": "The second factor of your account was disabled",
+    "two_factor_email_code_subject": "Your backup sign-in code"
   },
   "messages": {
     "welcome": "Welcome, {{username}}!",
@@ -100,7 +101,8 @@
     "sessions_revoked_all": "All sessions have been closed",
     "translations_reloaded": "Translations reloaded from MongoDB",
     "email_change_code_sent": "Verification code sent to the current address",
-    "email_change_reverted": "Email change reverted successfully"
+    "email_change_reverted": "Email change reverted successfully",
+    "two_factor_email_code_sent": "Backup code sent to the account email"
   },
   "rbac": {
     "admin": "Administrator with full access",

@@ -96,6 +96,7 @@ export class UserRepository implements OnApplicationBootstrap {
       includePassword?: boolean;
       includeTwoFactorSecret?: boolean;
       includeRecoveryCodeHashes?: boolean;
+      includeTwoFactorEmailCode?: boolean;
     },
   ): Promise<User | null> {
     const query = this.userModel.findById(id);
@@ -107,6 +108,11 @@ export class UserRepository implements OnApplicationBootstrap {
     }
     if (opts?.includeRecoveryCodeHashes) {
       query.select('+recoveryCodeHashes');
+    }
+    if (opts?.includeTwoFactorEmailCode) {
+      query.select(
+        '+twoFactorEmailCodeHash +twoFactorEmailCodeExpires +twoFactorEmailCodeAttempts +twoFactorEmailCodeSentAt',
+      );
     }
     return query.exec();
   }
@@ -233,7 +239,9 @@ export class UserRepository implements OnApplicationBootstrap {
   /**
    * Destroys a TOTP enrollment in one atomic write: the secret ciphertext is
    * `$unset` together with `$set` of the disabled flag and the reset attempt
-   * counter, so a reader can never observe half a purge.
+   * counter, so a reader can never observe half a purge. The emailed fallback
+   * code state (#569) dies with the factor: a fallback for a disabled factor
+   * must not survive.
    *
    * @returns the updated user, or `null` when the document does not exist.
    */
@@ -242,8 +250,14 @@ export class UserRepository implements OnApplicationBootstrap {
       .findByIdAndUpdate(
         id,
         {
-          $unset: { twoFactorSecret: 1, recoveryCodeHashes: 1 },
-          $set: { twoFactorEnabled: false, twoFactorAttempts: 0 },
+          $unset: {
+            twoFactorSecret: 1,
+            recoveryCodeHashes: 1,
+            twoFactorEmailCodeHash: 1,
+            twoFactorEmailCodeExpires: 1,
+            twoFactorEmailCodeSentAt: 1,
+          },
+          $set: { twoFactorEnabled: false, twoFactorAttempts: 0, twoFactorEmailCodeAttempts: 0 },
         },
         { new: true },
       )
@@ -310,6 +324,128 @@ export class UserRepository implements OnApplicationBootstrap {
   async restoreRecoveryCode(id: string, hash: string): Promise<User | null> {
     return this.userModel
       .findByIdAndUpdate(id, { $addToSet: { recoveryCodeHashes: hash } }, { new: true })
+      .exec();
+  }
+
+  /**
+   * Consumes the emailed second-factor code in a single atomic write (#569):
+   * the filter matches only a live code with that exact hash and `$unset`
+   * removes it, so an expired, already-spent or concurrent second submission
+   * matches nothing and returns null.
+   *
+   * @returns the updated user, or `null` when the code is not consumable.
+   */
+  async consumeTwoFactorEmailCode(id: string, hash: string): Promise<User | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        { _id: id, twoFactorEmailCodeHash: hash, twoFactorEmailCodeExpires: { $gt: new Date() } },
+        {
+          $unset: { twoFactorEmailCodeHash: 1, twoFactorEmailCodeExpires: 1 },
+          $set: { twoFactorEmailCodeAttempts: 0 },
+        },
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
+   * Re-arms a consumed emailed code after a lost challenge claim: the consume
+   * committed but a concurrent submission won the challenge, so the code must
+   * not die with the losing submission (#568 R1, applied to #569).
+   *
+   * The write only applies while no code is stored: a send that minted a fresh
+   * code in the meantime wins, and re-arming the stale one would replace it.
+   *
+   * @returns the updated user, or `null` when a newer code is already stored.
+   */
+  async restoreTwoFactorEmailCode(id: string, hash: string, expires: Date): Promise<User | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        {
+          _id: id,
+          $or: [{ twoFactorEmailCodeHash: { $exists: false } }, { twoFactorEmailCodeHash: null }],
+        },
+        { $set: { twoFactorEmailCodeHash: hash, twoFactorEmailCodeExpires: expires } },
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
+   * Destroys the emailed code only while the stored hash is still the one the
+   * caller evaluated (#569 review R4-email-code-clear-race). An unconditional
+   * unset would delete a code a concurrent send had just minted, telling the
+   * user a code was mailed that no longer exists.
+   *
+   * @returns the updated user, or `null` when that code is no longer stored.
+   */
+  async clearTwoFactorEmailCode(id: string, hash: string): Promise<User | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        { _id: id, twoFactorEmailCodeHash: hash },
+        {
+          $unset: { twoFactorEmailCodeHash: 1, twoFactorEmailCodeExpires: 1 },
+          $set: { twoFactorEmailCodeAttempts: 0 },
+        },
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
+   * Issues a new emailed second-factor code in one conditional write (#569 S1,
+   * S4; review R4-email-code-throttle-toctou).
+   *
+   * The filter only matches when the last send is absent or older than the
+   * window, so concurrent requests cannot both pass the 60 s throttle: the
+   * document serializes them and exactly one mints a code. A null result means
+   * the throttle held, not that the user is missing.
+   *
+   * @returns the updated user, or `null` when a send is still inside the window.
+   */
+  async issueTwoFactorEmailCode(
+    id: string,
+    data: { hash: string; expires: Date; sentAt: Date; windowStart: Date },
+  ): Promise<User | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        {
+          _id: id,
+          $or: [
+            { twoFactorEmailCodeSentAt: { $exists: false } },
+            { twoFactorEmailCodeSentAt: null },
+            { twoFactorEmailCodeSentAt: { $lt: data.windowStart } },
+          ],
+        },
+        {
+          $set: {
+            twoFactorEmailCodeHash: data.hash,
+            twoFactorEmailCodeExpires: data.expires,
+            twoFactorEmailCodeAttempts: 0,
+            twoFactorEmailCodeSentAt: data.sentAt,
+          },
+        },
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
+   * Counts one failed emailed-code validation atomically (#569 S2; review
+   * R3-email-attempt-budget-race). `$inc` is applied by the server, so
+   * concurrent wrong submissions cannot read the same value and collapse into a
+   * single increment: the 5 attempt budget stays exact.
+   *
+   * The counter is selected explicitly: it is excluded from default queries, so
+   * without the explicit select the returned document would carry `undefined`
+   * and the caller would read the budget as zero.
+   *
+   * @returns the updated user, or `null` when the document does not exist.
+   */
+  async incrementTwoFactorEmailCodeAttempts(id: string): Promise<User | null> {
+    return this.userModel
+      .findByIdAndUpdate(id, { $inc: { twoFactorEmailCodeAttempts: 1 } }, { new: true })
+      .select('+twoFactorEmailCodeAttempts')
       .exec();
   }
 

@@ -206,4 +206,36 @@ describe('DynamicThrottlerGuard', () => {
     superSpy.mockRestore();
   });
 
+  it('should give /auth/2fa/email-code the second-factor budget instead of the generic one (#569 S4)', async () => {
+    mockParameterService.get.mockImplementation(async (key: string) => {
+      const values: Record<string, number> = {
+        THROTTLE_LIMIT: 20,
+        THROTTLE_TTL: 30,
+        TWO_FACTOR_CHALLENGE_THROTTLE_LIMIT: 10,
+        TWO_FACTOR_CHALLENGE_THROTTLE_TTL: 60,
+      };
+      return values[key];
+    });
+
+    type Handler = (context: unknown, limit: number, ttl: number) => Promise<boolean>;
+    const baseProto = Object.getPrototypeOf(DynamicThrottlerGuard.prototype) as unknown as { handleRequest: Handler };
+    const superSpy = jest.spyOn(baseProto, 'handleRequest').mockResolvedValue(true);
+
+    await createGuard();
+    const handler = (guard as unknown as { handleRequest: Handler }).handleRequest.bind(guard);
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => ({ url: '/auth/2fa/email-code', ip: '127.0.0.1' }),
+        getResponse: () => ({}),
+      }),
+    };
+
+    await handler(context, 20, 30);
+
+    expect(superSpy).toHaveBeenCalledTimes(1);
+    const [, calledLimit, calledTtl] = superSpy.mock.calls[0];
+    expect(calledLimit).toBe(10);
+    expect(calledTtl).toBe(60);
+    superSpy.mockRestore();
+  });
 });
