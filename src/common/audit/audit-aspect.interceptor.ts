@@ -43,6 +43,8 @@ export class AuditAspectInterceptor implements NestInterceptor {
     const requestUserId = this.clsService.get('userId');
     const userId = requestUserId === undefined || requestUserId === null ? 'anonymous' : String(requestUserId);
     const correlationId = this.clsService.getId() ?? 'unknown';
+    const ipAddress =
+      (request?.ip as string | undefined) ?? (request?.headers?.['x-forwarded-for'] as string | undefined) ?? 'unknown';
 
     const beforeContext = auditConfig.getBefore ? auditConfig.getBefore(...args) : undefined;
 
@@ -59,6 +61,7 @@ export class AuditAspectInterceptor implements NestInterceptor {
           action: auditConfig.action,
           resource: auditConfig.resource,
           resourceId: resourceId === undefined || resourceId === null ? undefined : String(resourceId),
+          ipAddress,
           businessContext: {
             before: beforeContext,
             after: afterContext,
