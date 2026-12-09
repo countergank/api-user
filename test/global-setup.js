@@ -21,6 +21,7 @@ const DEFAULT_PERMISSIONS = [
   { name: 'permission:delete', description: 'Delete permissions', category: 'system' },
   { name: 'parameter:read', description: 'Read system parameters', category: 'system' },
   { name: 'parameter:update', description: 'Update system parameters', category: 'system' },
+  { name: 'cache:read', description: 'Read cache metrics', category: 'system' },
   { name: 'audit:read', description: 'Read audit logs', category: 'system' },
   { name: 'email:read', description: 'Read email templates', category: 'system' },
   { name: 'email:create', description: 'Create email templates', category: 'system' },
