@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { ClsService } from 'nestjs-cls';
 import { AuditActionConfig } from './interfaces';
 import { AUDIT_ACTION_KEY } from './audit.decorator';
+import { resolveRequestIp } from './request-ip';
 import { AuditEvents } from './constants/audit.events';
 
 @Injectable()
@@ -43,8 +44,7 @@ export class AuditAspectInterceptor implements NestInterceptor {
     const requestUserId = this.clsService.get('userId');
     const userId = requestUserId === undefined || requestUserId === null ? 'anonymous' : String(requestUserId);
     const correlationId = this.clsService.getId() ?? 'unknown';
-    const ipAddress =
-      (request?.ip as string | undefined) ?? (request?.headers?.['x-forwarded-for'] as string | undefined) ?? 'unknown';
+    const ipAddress = resolveRequestIp(request);
 
     const beforeContext = auditConfig.getBefore ? auditConfig.getBefore(...args) : undefined;
 
