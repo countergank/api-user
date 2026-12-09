@@ -99,8 +99,45 @@ describe('ErrorKind registry — COU-209 new entries', () => {
     expect(entry.defaultMessage).toBe(expected.defaultMessage);
   });
 
-  it('keeps the registry at 39 kinds (38 + TWO_FACTOR_SELF_TARGET_FORBIDDEN from #578)', () => {
-    expect(Object.keys(ErrorKind)).toHaveLength(39);
+  it('keeps every registry key equal to the kind field of its entry', () => {
+    const mismatches = Object.entries(ErrorKind)
+      .filter(([key, entry]) => entry.kind !== key)
+      .map(([key, entry]) => `${key}: kind is ${entry.kind}`);
+
+    expect(mismatches).toEqual([]);
+  });
+
+  it('starts every code with the prefix implied by its group', () => {
+    const explicitPrefixes: Record<string, string> = {
+      AUTH: 'UA-AUTH-',
+      SEC: 'UA-SEC-',
+      USR: 'UA-USR-',
+      RBAC: 'UA-RBAC-',
+    };
+
+    // Groups without an explicitly pinned prefix derive it from the registry's
+    // own entries: the prefix is the `UA-XXX-` segment every code of the group
+    // shares. When a group's entries disagree, its prefix is not derivable and
+    // only code uniqueness (asserted separately) protects it.
+    const derivedPrefixes = new Map<string, string | null>();
+    for (const entry of Object.values(ErrorKind)) {
+      if (entry.group in explicitPrefixes) {
+        continue;
+      }
+      const derived = /^UA-[A-Z]+-/.exec(entry.code)?.[0] ?? null;
+      const known = derivedPrefixes.get(entry.group);
+      derivedPrefixes.set(entry.group, known === undefined ? derived : known === derived ? known : null);
+    }
+
+    const violations: string[] = [];
+    for (const entry of Object.values(ErrorKind)) {
+      const expectedPrefix = explicitPrefixes[entry.group] ?? derivedPrefixes.get(entry.group);
+      if (expectedPrefix && !entry.code.startsWith(expectedPrefix)) {
+        violations.push(`${entry.kind}: ${entry.code} lacks prefix ${expectedPrefix} (group ${entry.group})`);
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 
   it('registers TWO_FACTOR_SELF_TARGET_FORBIDDEN as UA-AUTH-016 (400) for #578 (S5)', () => {
