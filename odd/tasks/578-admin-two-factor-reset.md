@@ -1,6 +1,7 @@
 # 578 — Baja del segundo factor ajeno en api-user
 
 - **Feature**: `578-admin-two-factor-reset`
+- **PR**: https://github.com/countergank/api-user/pull/580 → base `develop` · CI en verde
 - **Issue**: https://github.com/countergank/api-user/issues/578
 - **Base**: `origin/develop` @ `019740b` — **Rama**: `feature/578-baja-segundo-factor-ajeno`
 - **Board**: api-user #4 · **Status**: In Progress · **Estimate**: 3 · **Assignee**: leandrojaviercepeda
@@ -92,4 +93,4 @@ Criterios de aceptación del ticket, citados verbatim.
   - `docs: track admin two-factor reset feature` — este documento (pendiente de commit)
   Total: 4 commits sobre `origin/develop` @ `019740b`.
 - **L16** (revisión nativa de la slice de riesgo) — Lineage `review-3a1766d999410aee` sobre el rango `d899d7f..3b97779` (`committedOnly`): **aprobada**, autoridad quemada (`gentle-ai.review-acknowledged/v1`). El mismo `deepseek-v4-pro`/high que había fallado emitió veredicto en este candidato chico: risk 23.300 entrada/20.241 razonamiento, reliability 23.311/21.622, refuter 21.962/3.374, todos `stopReason: stop`. Confirma que el fallo anterior era de tamaño de candidata, no de modelo. Dos findings **refutados** (no bloqueantes), ambos por quedar fuera del rango commiteado: `R3-missing-permission-seed` y `R3-missing-self-target-error-kind` (el catálogo y el kind viven en `d899d7f`).
-- **L17** (limpieza de autoridad) — El lineage anterior `review-00ea2230222fa0d4`, creado sobre la candidata de workspace que ya no existe (el árbol está commiteado), queda sin uso; no se abandona sin decisión explícita.
+- **L17** (limpieza de autoridad) — El lineage anterior `review-00ea2230222fa0d4`, creado sobre la candidata de workspace que ya no existe, se abandonó con autorización explícita del humano: `review abandon` con actor `pi` y motivo `operator_disposition`, registro `committed` (`gentle-ai.review-reclaim-record/v1`), sin resultados de lens ni findings descartados. Queda cuarentenado en `.git/gentle-ai/review-transactions/quarantine/review-00ea2230222fa0d4-2730850765`.
