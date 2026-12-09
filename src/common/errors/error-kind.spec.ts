@@ -99,8 +99,18 @@ describe('ErrorKind registry — COU-209 new entries', () => {
     expect(entry.defaultMessage).toBe(expected.defaultMessage);
   });
 
-  it('keeps the registry at 38 kinds (37 + TWO_FACTOR_ALREADY_ACTIVE from #574)', () => {
-    expect(Object.keys(ErrorKind)).toHaveLength(38);
+  it('keeps the registry at 39 kinds (38 + TWO_FACTOR_SELF_TARGET_FORBIDDEN from #578)', () => {
+    expect(Object.keys(ErrorKind)).toHaveLength(39);
+  });
+
+  it('registers TWO_FACTOR_SELF_TARGET_FORBIDDEN as UA-AUTH-016 (400) for #578 (S5)', () => {
+    expect(ErrorKind.TWO_FACTOR_SELF_TARGET_FORBIDDEN).toMatchObject({
+      group: 'AUTH',
+      code: 'UA-AUTH-016',
+      statusCode: 400,
+      defaultMessage: 'An administrator cannot reset the two-factor authentication of their own account',
+    });
+    expect(DomainError.fromKind('TWO_FACTOR_SELF_TARGET_FORBIDDEN').kind.kind).toBe('TWO_FACTOR_SELF_TARGET_FORBIDDEN');
   });
 
   it('registers INVALID_EMAIL_CHANGE_CODE as UA-AUTH-010 (401) for COU-263 (S1)', () => {

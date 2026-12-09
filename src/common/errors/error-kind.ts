@@ -204,6 +204,13 @@ export const ErrorKind = {
     statusCode: 409,
     defaultMessage: 'Two-factor authentication is already active for this account',
   },
+  TWO_FACTOR_SELF_TARGET_FORBIDDEN: {
+    kind: 'TWO_FACTOR_SELF_TARGET_FORBIDDEN',
+    group: 'AUTH',
+    code: 'UA-AUTH-016',
+    statusCode: 400,
+    defaultMessage: 'An administrator cannot reset the two-factor authentication of their own account',
+  },
   // ── Security / Guards (SEC) ────────────────────────────
   INVALID_TOKEN: {
     kind: 'INVALID_TOKEN',

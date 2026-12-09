@@ -8,6 +8,7 @@ const DEFAULT_PERMISSIONS = [
   { name: 'user:update', description: 'Update users', category: 'user' },
   { name: 'user:delete', description: 'Delete users', category: 'user' },
   { name: 'user:unlock', description: 'Unlock user accounts', category: 'user' },
+  { name: 'user:two-factor-reset', description: 'Reset two-factor authentication of other users', category: 'user' },
   { name: 'session:read', description: 'Read active sessions of users', category: 'user' },
   { name: 'session:revoke', description: 'Revoke active sessions of users', category: 'user' },
   { name: 'role:create', description: 'Create roles', category: 'system' },
