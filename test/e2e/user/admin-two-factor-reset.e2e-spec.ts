@@ -280,6 +280,20 @@ describe('Admin reset of another user two-factor (e2e)', () => {
       expect(response.body.code).toBe('UA-AUTH-002');
       await expectUntouched(target.userId, before);
     });
+
+    it('names the field when a client still sends the old currentPassword', async () => {
+      const target = await userWithActiveFactor();
+      const before = await rawEnrollment(target.userId);
+
+      // The pipe rejects unknown properties, so the rename fails loudly instead of
+      // reading as a wrong password: the caller sees the rejected property name.
+      const response = await resetTarget(target.userId, adminToken, {
+        currentPassword: ADMIN_CREDENTIALS.password,
+      }).expect(400);
+      expect(response.body.code).toBe('UA-COM-005');
+      expect(JSON.stringify(response.body.details)).toContain('currentPassword');
+      await expectUntouched(target.userId, before);
+    });
   });
 
   describe('S4 — el afectado debe tener el factor activo', () => {
