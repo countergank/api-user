@@ -79,11 +79,11 @@ Pendientes aceptados, no bloqueantes. Se resuelven de a uno, con commit y push p
 
 | ID | Origen | Qué falta |
 |---|---|---|
-| TODO-1 | `review-80844aca70d075dc` · `R2-request-guard-dropped` | El helper `resolveRequestIp` perdió el `request?.` del baseline: lanza `TypeError` si llega un request indefinido. Dos líneas, alcanzable solo con un contrato roto aguas arriba. |
+| TODO-1 | `review-80844aca70d075dc` · `R2-request-guard-dropped` | ~~El helper `resolveRequestIp` perdió el `request?.` del baseline~~ **Resuelto** en `419b995`: el helper acepta `undefined`/`null` y el spec fija que devuelve `'unknown'` en vez de lanzar. |
 | TODO-2 | `R3-001` | El test de paridad compara pertenencia (Set), no cardinalidad: un nombre duplicado en cualquiera de las dos copias del catálogo se le escapa. Comparar longitudes y arreglos ordenados. |
 | TODO-3 | `R2-text-extraction-parity-fragility` · `R3-002` | El guardián de paridad parsea el seed como texto y depende de su formato exacto. La salida de fondo es derivar las dos copias de un único módulo de catálogo. |
 | TODO-4 | `R2-prefix-derivation-tri-state` | La agregación de prefijos del test de invariantes usa un `Map` con estado tri-valor implícito (`ausente` / `string` / `null`). Reemplazar por un fold con estados nombrados. |
-| TODO-5 | prueba manual del humano | **Nombre del step-up**: `currentPassword` se lee como la contraseña del usuario afectado cuando en realidad es la del administrador actor (el servicio valida contra `actorId`, `admin-two-factor-reset.service.ts:41-53`). Decisión pendiente: renombrar el campo (`adminPassword`) y ajustar Swagger/errores, o mantenerlo y corregir solo los textos. Quitar el step-up **no** es una opción sin evaluar el riesgo: borrar el 2FA es el paso previo al takeover, y sin él un token de admin robado alcanza. |
+| TODO-5 | prueba manual del humano | **Nombre del step-up** — ~~Decisión pendiente~~ **Resuelto** en `6b1d737`: el campo pasa de `currentPassword` a `adminPassword` en DTO, Swagger, servicio, specs y e2e, con el texto de Swagger diciendo explícitamente que es la contraseña del administrador actor y nunca la del afectado. Se mantiene el step-up: sin él, un token de admin robado alcanza para desarmar el 2FA de cualquier cuenta, que es el paso previo al takeover. |
 
 ## Log
 
