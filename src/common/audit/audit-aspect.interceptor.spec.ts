@@ -277,5 +277,50 @@ describe(AuditAspectInterceptor.name, () => {
       const payload = emitCall[1];
       expect(payload.resourceId).toBeUndefined();
     });
+
+    it('includes the request ip in the business-action event (S7)', async () => {
+      jest.spyOn(reflector, 'get').mockReturnValue({ action: 'USER_TWO_FACTOR_RESET', resource: 'user' });
+      const ctx = {
+        getHandler: () => ({ name: 'reset' }),
+        switchToHttp: () => ({
+          getRequest: () => ({ params: { id: 'target-1' }, body: {}, ip: '203.0.113.9', headers: {} }),
+        }),
+      } as unknown as ExecutionContext;
+
+      await lastValueFrom(interceptor.intercept(ctx, mockCallHandler({ twoFactorEnabled: false })));
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        AuditEvents.AUDIT_BUSINESS_ACTION,
+        expect.objectContaining({ ipAddress: '203.0.113.9' }),
+      );
+    });
+
+    it('falls back to x-forwarded-for and then to unknown when the request carries no ip', async () => {
+      jest.spyOn(reflector, 'get').mockReturnValue({ action: 'USER_TWO_FACTOR_RESET', resource: 'user' });
+      const contextFor = (request: Record<string, unknown>) =>
+        ({
+          getHandler: () => ({ name: 'reset' }),
+          switchToHttp: () => ({ getRequest: () => request }),
+        }) as unknown as ExecutionContext;
+
+      await lastValueFrom(
+        interceptor.intercept(
+          contextFor({ params: {}, body: {}, headers: { 'x-forwarded-for': '198.51.100.7' } }),
+          mockCallHandler({}),
+        ),
+      );
+      expect(eventEmitter.emit).toHaveBeenLastCalledWith(
+        AuditEvents.AUDIT_BUSINESS_ACTION,
+        expect.objectContaining({ ipAddress: '198.51.100.7' }),
+      );
+
+      await lastValueFrom(
+        interceptor.intercept(contextFor({ params: {}, body: {}, headers: {} }), mockCallHandler({})),
+      );
+      expect(eventEmitter.emit).toHaveBeenLastCalledWith(
+        AuditEvents.AUDIT_BUSINESS_ACTION,
+        expect.objectContaining({ ipAddress: 'unknown' }),
+      );
+    });
   });
 });

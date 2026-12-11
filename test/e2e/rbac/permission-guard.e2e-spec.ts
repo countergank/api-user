@@ -50,6 +50,7 @@ const PROTECTED_ENDPOINTS: ProtectedEndpoint[] = [
   { method: 'patch', path: '/email/templates/some-slug', permission: 'email:update' },
   { method: 'delete', path: '/email/templates/some-slug', permission: 'email:delete' },
   { method: 'post', path: '/admin/i18n/reload', permission: 'i18n:reload' },
+  { method: 'delete', path: '/admin/users/some-id/2fa', permission: 'user:two-factor-reset' },
 ];
 
 describe('Permission guard enforcement (e2e)', () => {

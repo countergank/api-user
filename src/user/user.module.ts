@@ -6,6 +6,7 @@ import { Permission, PermissionSchema } from '../rbac/entities/permission.entity
 import { Role, RoleSchema } from '../rbac/entities/role.entity';
 import { SessionModule } from '../session/session.module';
 import { AdminSessionController } from './controller/admin-session.controller';
+import { AdminTwoFactorController } from './controller/admin-two-factor.controller';
 import { UserController } from './controller/user.controller';
 import { UserProfileController } from './controller/user-profile.controller';
 import { User, UserSchema } from './entities/user.entity';
@@ -15,6 +16,7 @@ import { PROFILE_PHOTO_STORAGE } from './storage/profile-photo-storage';
 import { profilePhotoStorageFactory } from './storage/profile-photo-storage.factory';
 import { ProfilePhotoUrlResolver } from './storage/profile-photo-url.resolver';
 import { UserService } from './service/user.service';
+import { AdminTwoFactorResetService } from './service/admin-two-factor-reset.service';
 
 @Module({
   imports: [
@@ -32,11 +34,12 @@ import { UserService } from './service/user.service';
       { name: Role.name, schema: RoleSchema },
     ]),
   ],
-  controllers: [UserController, UserProfileController, AdminSessionController],
+  controllers: [UserController, UserProfileController, AdminSessionController, AdminTwoFactorController],
   providers: [
     EncodeService,
     UserRepository,
     UserService,
+    AdminTwoFactorResetService,
     ProfilePhotoUrlResolver,
     {
       provide: PROFILE_PHOTO_STORAGE,

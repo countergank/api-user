@@ -17,6 +17,13 @@ export const DEFAULT_PERMISSIONS = [
   { name: 'user:update', description: 'Update users', category: PermissionCategory.USER },
   { name: 'user:delete', description: 'Delete users', category: PermissionCategory.USER },
   { name: 'user:unlock', description: 'Unlock user accounts', category: PermissionCategory.USER },
+  {
+    name: 'user:two-factor-reset',
+    description: 'Reset two-factor authentication of other users',
+    category: PermissionCategory.USER,
+  },
+  { name: 'session:read', description: 'Read active sessions of users', category: PermissionCategory.USER },
+  { name: 'session:revoke', description: 'Revoke active sessions of users', category: PermissionCategory.USER },
   { name: 'role:create', description: 'Create roles', category: PermissionCategory.SYSTEM },
   { name: 'role:read', description: 'Read roles', category: PermissionCategory.SYSTEM },
   { name: 'role:update', description: 'Update roles', category: PermissionCategory.SYSTEM },

@@ -3,6 +3,7 @@ import { Observable } from 'rxjs';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ClsService } from 'nestjs-cls';
+import { resolveRequestIp } from './request-ip';
 import { AuditEvents } from './constants/audit.events';
 
 const AUTH_ENDPOINTS = [
@@ -50,7 +51,7 @@ export class AuditInterceptor implements NestInterceptor {
     response.raw.on('finish', () => {
       const userId = this.clsService.get('userId') ?? request.user?._id ?? request.user?.id ?? 'anonymous';
       const correlationId = request.id ?? this.clsService.getId() ?? 'unknown';
-      const ipAddress = request.ip ?? request.headers['x-forwarded-for'] ?? 'unknown';
+      const ipAddress = resolveRequestIp(request);
       const userAgent = request.headers['user-agent'] ?? 'unknown';
       this.emitAuditEvent(response, startTime, String(userId), String(correlationId), ipAddress, userAgent, method, url);
     });
