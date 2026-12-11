@@ -15,13 +15,15 @@ export interface RequestWithIp {
  * both audit interceptors so the HTTP and business-action payloads cannot
  * drift apart again.
  */
-export function resolveRequestIp(request: RequestWithIp): string {
-  if (typeof request.ip === 'string' && request.ip !== '') {
+export function resolveRequestIp(request?: RequestWithIp | null): string {
+  if (typeof request?.ip === 'string' && request.ip !== '') {
     return request.ip;
   }
 
   const headers =
-    typeof request.headers === 'object' && request.headers !== null ? (request.headers as Record<string, unknown>) : {};
+    typeof request?.headers === 'object' && request.headers !== null
+      ? (request.headers as Record<string, unknown>)
+      : {};
   const forwardedFor = headers['x-forwarded-for'];
 
   return typeof forwardedFor === 'string' ? forwardedFor : 'unknown';

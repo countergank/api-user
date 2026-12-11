@@ -17,4 +17,9 @@ describe('resolveRequestIp (T10 / R2-003)', () => {
   it('lets an empty-string ip fall through to the x-forwarded-for header', () => {
     expect(resolveRequestIp({ ip: '', headers: { 'x-forwarded-for': '198.51.100.7' } })).toBe('198.51.100.7');
   });
+
+  it("resolves 'unknown' instead of throwing when the request itself is absent", () => {
+    expect(resolveRequestIp(undefined)).toBe('unknown');
+    expect(resolveRequestIp(null)).toBe('unknown');
+  });
 });
