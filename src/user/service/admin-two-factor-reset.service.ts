@@ -17,21 +17,21 @@ export class AdminTwoFactorResetService {
    *
    * @param {string} actorId - Authenticated administrator performing the reset.
    * @param {string} targetId - User whose two-factor enrollment is cleared.
-   * @param {string} currentPassword - Actor's password, used as step-up.
+   * @param {string} adminPassword - The acting administrator's own password, used as step-up.
    * @returns {Promise<User>} The target as persisted after the purge.
    * @throws {DomainError} USER_NOT_FOUND when the target id does not exist.
    * @throws {DomainError} TWO_FACTOR_SELF_TARGET_FORBIDDEN when the actor targets itself.
    * @throws {DomainError} INVALID_CREDENTIALS when the step-up password is absent or wrong.
    * @throws {DomainError} TWO_FACTOR_NOT_ENROLLED when the target has no active factor.
    */
-  async reset(actorId: string, targetId: string, currentPassword?: string): Promise<User> {
+  async reset(actorId: string, targetId: string, adminPassword?: string): Promise<User> {
     const target = await this.userService.findById(targetId);
 
     if (target.id === actorId) {
       throw DomainError.fromKind('TWO_FACTOR_SELF_TARGET_FORBIDDEN');
     }
 
-    await this.assertActorPassword(actorId, currentPassword);
+    await this.assertActorPassword(actorId, adminPassword);
 
     if (!target.twoFactorEnabled) {
       throw DomainError.fromKind('TWO_FACTOR_NOT_ENROLLED');
@@ -40,13 +40,13 @@ export class AdminTwoFactorResetService {
     return this.userService.purgeTwoFactorEnrollment(targetId);
   }
 
-  private async assertActorPassword(actorId: string, currentPassword?: string): Promise<void> {
-    if (!currentPassword) {
+  private async assertActorPassword(actorId: string, adminPassword?: string): Promise<void> {
+    if (!adminPassword) {
       throw DomainError.fromKind('INVALID_CREDENTIALS');
     }
 
     const actor = await this.userService.findById(actorId, { includePassword: true });
-    const matches = await this.userService.validatePassword(currentPassword, actor.password);
+    const matches = await this.userService.validatePassword(adminPassword, actor.password);
 
     if (!matches) {
       throw DomainError.fromKind('INVALID_CREDENTIALS');

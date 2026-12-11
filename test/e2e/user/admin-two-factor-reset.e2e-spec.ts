@@ -141,7 +141,7 @@ describe('Admin reset of another user two-factor (e2e)', () => {
       const target = await userWithActiveFactor();
 
       const response = await resetTarget(target.userId, adminToken, {
-        currentPassword: ADMIN_CREDENTIALS.password,
+        adminPassword: ADMIN_CREDENTIALS.password,
       }).expect(200);
       expect(response.body).toEqual({ twoFactorEnabled: false });
 
@@ -181,7 +181,7 @@ describe('Admin reset of another user two-factor (e2e)', () => {
     it('records the actor, the affected user and the source ip', async () => {
       const target = await userWithActiveFactor();
 
-      await resetTarget(target.userId, adminToken, { currentPassword: ADMIN_CREDENTIALS.password }).expect(200);
+      await resetTarget(target.userId, adminToken, { adminPassword: ADMIN_CREDENTIALS.password }).expect(200);
 
       const entry = await waitForAuditRow(
         app,
@@ -214,7 +214,7 @@ describe('Admin reset of another user two-factor (e2e)', () => {
       const before = await rawEnrollment(target.userId);
       const plain = await seedRbacUser(app, UserRole.USER, 'twofa-plain');
 
-      await resetTarget(target.userId, plain.token, { currentPassword: plain.password }).expect(403);
+      await resetTarget(target.userId, plain.token, { adminPassword: plain.password }).expect(403);
       await expectUntouched(target.userId, before);
     });
 
@@ -223,7 +223,7 @@ describe('Admin reset of another user two-factor (e2e)', () => {
       const before = await rawEnrollment(target.userId);
       const granted = await seedRbacUser(app, UserRole.USER, 'twofa-granted', ['user:two-factor-reset']);
 
-      await resetTarget(target.userId, granted.token, { currentPassword: granted.password }).expect(403);
+      await resetTarget(target.userId, granted.token, { adminPassword: granted.password }).expect(403);
       await expectUntouched(target.userId, before);
     });
 
@@ -250,11 +250,11 @@ describe('Admin reset of another user two-factor (e2e)', () => {
   });
 
   describe('S3 — el step-up del actor es obligatorio', () => {
-    it('rejects a wrong currentPassword with UA-AUTH-002 and keeps the factor', async () => {
+    it('rejects a wrong adminPassword with UA-AUTH-002 and keeps the factor', async () => {
       const target = await userWithActiveFactor();
       const before = await rawEnrollment(target.userId);
 
-      const response = await resetTarget(target.userId, adminToken, { currentPassword: 'WrongW0rd!x97' }).expect(401);
+      const response = await resetTarget(target.userId, adminToken, { adminPassword: 'WrongW0rd!x97' }).expect(401);
       expect(response.body.code).toBe('UA-AUTH-002');
       await expectUntouched(target.userId, before);
     });
@@ -272,7 +272,7 @@ describe('Admin reset of another user two-factor (e2e)', () => {
       await expectUntouched(target.userId, before);
     });
 
-    it('rejects an absent currentPassword with UA-AUTH-002 and keeps the factor', async () => {
+    it('rejects an absent adminPassword with UA-AUTH-002 and keeps the factor', async () => {
       const target = await userWithActiveFactor();
       const before = await rawEnrollment(target.userId);
 
@@ -287,7 +287,7 @@ describe('Admin reset of another user two-factor (e2e)', () => {
       const target = await registerVerifiedUser();
 
       const response = await resetTarget(target.userId, adminToken, {
-        currentPassword: ADMIN_CREDENTIALS.password,
+        adminPassword: ADMIN_CREDENTIALS.password,
       }).expect(400);
       expect(response.body.code).toBe('UA-AUTH-012');
 
@@ -303,7 +303,7 @@ describe('Admin reset of another user two-factor (e2e)', () => {
   describe('S5 — el actor no puede apuntarse a sí mismo', () => {
     it('rejects a self-target with UA-AUTH-016 and changes nothing', async () => {
       const response = await resetTarget(adminId, adminToken, {
-        currentPassword: ADMIN_CREDENTIALS.password,
+        adminPassword: ADMIN_CREDENTIALS.password,
       }).expect(400);
       expect(response.body.code).toBe('UA-AUTH-016');
       expect(disabledEmails).toEqual([]);
@@ -313,14 +313,14 @@ describe('Admin reset of another user two-factor (e2e)', () => {
   describe('S6 — id inexistente', () => {
     it('rejects an unknown id with 404 and emits no email', async () => {
       await resetTarget('507f191e810c19729de860ea', adminToken, {
-        currentPassword: ADMIN_CREDENTIALS.password,
+        adminPassword: ADMIN_CREDENTIALS.password,
       }).expect(404);
       expect(disabledEmails).toEqual([]);
     });
 
     it('rejects a malformed id before touching the database', async () => {
       const response = await resetTarget('not-an-object-id', adminToken, {
-        currentPassword: ADMIN_CREDENTIALS.password,
+        adminPassword: ADMIN_CREDENTIALS.password,
       });
       expect([400, 404]).toContain(response.status);
       expect(disabledEmails).toEqual([]);

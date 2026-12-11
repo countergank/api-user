@@ -31,7 +31,7 @@ export function ResetUserTwoFactorDoc() {
       required: false,
       schema: {
         $ref: getSchemaPath(AdminResetTwoFactorDTO),
-        example: { currentPassword: 'TestW0rd!x97' },
+        example: { adminPassword: 'TestW0rd!x97' },
       },
     }),
     ApiResponse({
@@ -46,7 +46,7 @@ export function ResetUserTwoFactorDoc() {
     }),
     ApiResponse({
       status: 401,
-      description: 'Step-up fallido: `currentPassword` ausente o incorrecta (UA-AUTH-002)',
+      description: 'Step-up fallido: `adminPassword` ausente o incorrecta. Es la contraseña del administrador actor, no la del usuario afectado (UA-AUTH-002)',
     }),
     ApiResponse({
       status: 403,

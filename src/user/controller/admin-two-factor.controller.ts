@@ -37,7 +37,7 @@ export class AdminTwoFactorController {
     @CurrentUser() admin: User,
     @RequestLang() lang: string | undefined,
   ): Promise<{ twoFactorEnabled: boolean }> {
-    const target = await this.adminTwoFactorResetService.reset(admin.id, id, dto?.currentPassword);
+    const target = await this.adminTwoFactorResetService.reset(admin.id, id, dto?.adminPassword);
 
     this.eventEmitter.emit(EmailEvents.TWO_FACTOR_DISABLED, {
       userId: target.id,

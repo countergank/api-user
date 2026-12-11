@@ -64,7 +64,7 @@ describe(AdminTwoFactorController.name, () => {
     it('returns the disabled flag and notifies the affected user (S1, S8)', async () => {
       resetService.reset.mockResolvedValue(target);
 
-      const result = await controller.reset('target-1', { currentPassword: 'TestW0rd!x97' }, admin, 'en');
+      const result = await controller.reset('target-1', { adminPassword: 'TestW0rd!x97' }, admin, 'en');
 
       expect(resetService.reset).toHaveBeenCalledWith(admin.id, 'target-1', 'TestW0rd!x97');
       expect(result).toEqual({ twoFactorEnabled: false });
@@ -79,7 +79,7 @@ describe(AdminTwoFactorController.name, () => {
     it('emits no email when the reset is rejected (S9)', async () => {
       resetService.reset.mockRejectedValue(DomainError.fromKind('INVALID_CREDENTIALS'));
 
-      await expect(controller.reset('target-1', { currentPassword: 'nope' }, admin, 'es')).rejects.toBeInstanceOf(
+      await expect(controller.reset('target-1', { adminPassword: 'nope' }, admin, 'es')).rejects.toBeInstanceOf(
         DomainError,
       );
       expect(eventEmitter.emit).not.toHaveBeenCalled();
