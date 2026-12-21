@@ -39,15 +39,19 @@ Implement `RedisThrottlerStorage` in `src/config/throttle/` against the existing
 - **Rejected: `@nest-lab/throttler-storage-redis`.** It is not installed, it would add a
   dependency to a repo that already owns an `ioredis` connection (`src/config/redis/`), and
   it would create a second Redis client with its own prefix and retry policy. The interface
-  to satisfy is three fields, so the adapter costs less than the dependency does.
+  to satisfy is one method returning a two-field record (`totalHits`, `timeToExpire`), so the
+  adapter costs less than the dependency does.
 - **Rejected: in-memory `ThrottlerStorageService` with a shared counter via `CacheService`.**
   `CacheService` is a cache-aside key/value layer, not an atomic counter; using it would put
   a non-atomic read-modify-write on the hot path of every request.
 
 **Atomicity.** `increment(key, ttl)` MUST be one atomic step: `INCR key` and, when the
 counter is 1, `PEXPIRE key ttl`. Both go in a single Lua `EVAL` (or one `MULTI`), never two
-round trips from the guard. `timeToExpire` is `PTTL` in seconds, matching what
-`ThrottlerGuard` expects for the `Retry-After` computation.
+round trips from the guard. Units: `ttl` arrives in milliseconds and `PEXPIRE`/`PTTL` also
+work in milliseconds, but `timeToExpire` MUST be returned in **seconds** — the guard writes it
+straight into `Retry-After` (`throttler.guard.js:107`) and the in-memory store converts with
+`Math.floor((expiresAt - Date.now()) / 1000)` (`throttler.service.js:21-23`). The adapter
+therefore divides the `PTTL` result by 1000 before returning it.
 
 ### D2 — Wiring: `forRootAsync` + factory over `RedisService`, module order fixed
 
@@ -68,8 +72,11 @@ needs to inject the client into the guard, that is a design error against this d
 ### D3 — Failure policy: fail open, loudly
 
 Redis is a hard dependency at boot (`redis.service.ts:11-48` pings and throws), so a runtime
-outage is the only case to decide. **Decision: fail open.** When `increment` rejects, the guard
-MUST allow the request and MUST emit a warning log with the throttled key and the error.
+outage is the only case to decide. **Decision: fail open, owned by the storage adapter.**
+`RedisThrottlerStorage.increment` catches the Redis rejection, logs a `warn` with the throttled
+key and the error, and returns the permissive record `{ totalHits: 1, timeToExpire: 0 }`. The
+base guard then compares that count against the limit and admits the request, so D2's
+"guard changes: none" keeps holding and no second component has to know about Redis failures.
 
 - Fail closed (429 on every request during an outage) turns a Redis incident into a total API
   outage: the limiter would deny traffic it cannot even count.
@@ -100,7 +107,7 @@ therefore far weaker than the ticket intends on that endpoint, and no test pins 
 behavior of an admin endpoint and needs its own test.
 
 Also out of scope: the dead `AppConfigService.throttle` getter
-(`src/config/app-config.service.ts:16-21`), which no code path consumes.
+(`src/config/app-config.service.ts:16-21`), which no code path consumes — ticket #588 (T7).
 
 ## Scope
 
@@ -112,7 +119,7 @@ Also out of scope: the dead `AppConfigService.throttle` getter
 
 ### Out of Scope
 - Any change to which limits apply per route, or to the tracker/key algorithm
-- The 60 ms / 60 s `ttl` unit defect and the dead `AppConfigService.throttle` getter (T6)
+- The 60 ms / 60 s `ttl` unit defect (T6) and the dead `AppConfigService.throttle` getter (#588)
 - A Redis connection, prefix or retry policy of our own; `RedisService` stays the single owner
 - Multi-region, cross-cluster or per-tenant throttling
 
@@ -133,7 +140,7 @@ Also out of scope: the dead `AppConfigService.throttle` getter
 
 | Risk | Likelihood | Mitigation |
 |------|------------|------------|
-| Throttling silently disabled during a Redis outage | Medium | D3 fail-open is explicit, logged per occurrence, and visible through the existing Redis health indicator |
+| Throttling silently disabled during a Redis outage | Medium | D3 fail-open is owned by the adapter, logged per occurrence, and visible through the existing Redis health indicator |
 | Non-atomic counter lets concurrent requests slip through | Medium | D1 mandates one Lua `EVAL`; the adapter test MUST assert a single eval per increment |
 | Module order breaks boot with an unresolved provider | Medium | D2 fixes the import order and a module-level test boots the real `AppModule` |
 | Restarting with the in-memory store silently loses counters | Low | Expected: counters are ephemeral by design; nothing to migrate |
@@ -155,10 +162,11 @@ Created on the board, all assigned to the maintainer with the estimates below.
 | T2 | #584 — Wire `ThrottlerModule.forRootAsync` over `RedisService` and fix module order | `chore` `api` | 1 |
 | T3 | #582 — Pin the distributed store with adapter unit tests and a real-`AppModule` boot test | `chore` `api` | 2 |
 | T4 | #585 — Update the rate-limiting and throttle-guard specs to the Redis-backed store | `docs` `api` | 1 |
-| T5 | #583 — Add the fail-open warning log and assert it on Redis failure | `chore` `api` | 1 |
+| T5 | #583 — Add the fail-open warning log in the storage adapter and assert it on Redis failure | `chore` `api` | 1 |
 | T6 | #586 — Fix the 60 ms `ttl` at the parameter admin endpoint (separate behavior change, with test) | `bug` `api` | 1 |
+| T7 | #588 — Remove the dead `AppConfigService.throttle` getter and its pinned tests | `chore` `api` | 1 |
 
-Suggested order: T1 → T2 → T3 → T5 → T4, with T6 independent and safe to schedule
+Suggested order: T1 → T2 → T3 → T5 → T4, with T6 and T7 independent and safe to schedule
 anywhere after the store lands.
 
 ## Open question for the maintainer
