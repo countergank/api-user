@@ -48,10 +48,14 @@ Implement `RedisThrottlerStorage` in `src/config/throttle/` against the existing
 **Atomicity.** `increment(key, ttl)` MUST be one atomic step: `INCR key` and, when the
 counter is 1, `PEXPIRE key ttl`. Both go in a single Lua `EVAL` (or one `MULTI`), never two
 round trips from the guard. Units: `ttl` arrives in milliseconds and `PEXPIRE`/`PTTL` also
-work in milliseconds, but `timeToExpire` MUST be returned in **seconds** — the guard writes it
-straight into `Retry-After` (`throttler.guard.js:107`) and the in-memory store converts with
-`Math.floor((expiresAt - Date.now()) / 1000)` (`throttler.service.js:21-23`). The adapter
-therefore divides the `PTTL` result by 1000 before returning it.
+work in milliseconds, but `timeToExpire` MUST be an integer number of **seconds**, computed as
+`Math.max(0, Math.floor(PTTL / 1000))`. The guard writes the value straight into `Retry-After`
+(`node_modules/@nestjs/throttler/dist/throttler.guard.js:107`) and into `X-RateLimit-Reset` on
+every allowed request (`node_modules/@nestjs/throttler/dist/throttler.guard.js:122`), so a
+fractional or negative value would leak into both headers; the clamp also covers `PTTL`
+returning `-1` (key without expiry) or `-2` (missing key). The in-memory store rounds the same
+way (`Math.floor((expiresAt - Date.now()) / 1000)`,
+`node_modules/@nestjs/throttler/dist/throttler.service.js:21-23`).
 
 ### D2 — Wiring: `forRootAsync` + factory over `RedisService`, module order fixed
 
@@ -74,9 +78,13 @@ needs to inject the client into the guard, that is a design error against this d
 Redis is a hard dependency at boot (`redis.service.ts:11-48` pings and throws), so a runtime
 outage is the only case to decide. **Decision: fail open, owned by the storage adapter.**
 `RedisThrottlerStorage.increment` catches the Redis rejection, logs a `warn` with the throttled
-key and the error, and returns the permissive record `{ totalHits: 1, timeToExpire: 0 }`. The
-base guard then compares that count against the limit and admits the request, so D2's
-"guard changes: none" keeps holding and no second component has to know about Redis failures.
+key and the error, and returns the permissive record `{ totalHits: 0, timeToExpire: 0 }`. The
+zero is deliberate: the base guard throttles only when `totalHits > limit`
+(`node_modules/@nestjs/throttler/dist/throttler.guard.js:105`), so 0 clears every positive
+per-route limit, and it keeps `X-RateLimit-Remaining` honest (`limit - totalHits`, `:121`),
+which a fabricated count of 1 would understate. The base guard then admits the request, so
+D2's "guard changes: none" keeps holding and no second component has to know about Redis
+failures.
 
 - Fail closed (429 on every request during an outage) turns a Redis incident into a total API
   outage: the limiter would deny traffic it cannot even count.
@@ -90,7 +98,7 @@ outage, against an outage caused by our own protection.
 ### D4 — Key contract: `throttle:` prefix, no other namespace change
 
 Keys are `throttle:<throttlerName>:<tracker>:<routeKey>` as produced by the base guard
-(`throttler.guard.js:102-104`), prefixed with `throttle:` to match the repo convention
+(`node_modules/@nestjs/throttler/dist/throttler.guard.js:102-104`), prefixed with `throttle:` to match the repo convention
 (`cache:`, `param:`, `revoked:refresh:`). List all values with the `throttle:` prefix.
 Windows MUST expire on their own; nothing in this service deletes them.
 
