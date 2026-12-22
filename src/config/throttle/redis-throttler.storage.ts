@@ -30,6 +30,10 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
       ttl,
     )) as [number, number];
 
+    // ThrottlerGuard writes timeToExpire into Retry-After and X-RateLimit-Reset,
+    // which count seconds; the package's in-memory storage floors its expiry the
+    // same way (ThrottlerStorageService.getExpirationTime), and D1 of the proposal
+    // pins the unit here.
     return { totalHits, timeToExpire: Math.max(0, Math.floor(pttl / 1000)) };
   }
 }

@@ -1,3 +1,4 @@
+import { ThrottlerStorageService } from '@nestjs/throttler';
 import { RedisService } from '../../redis/redis.service';
 import { RedisThrottlerStorage } from '../redis-throttler.storage';
 
@@ -95,5 +96,15 @@ describe('RedisThrottlerStorage', () => {
 
     expect(record.totalHits).toBe(1);
     expect(withoutExpiry.timeToExpire).toBe(0);
+  });
+
+  it('reports timeToExpire in the same unit as the package reference storage', async () => {
+    const reference = new ThrottlerStorageService();
+    const referenceRecord = await reference.increment('reference-key', 60_000);
+    const record = await storage.increment('abc123', 60_000);
+
+    expect(referenceRecord.timeToExpire).toBeLessThanOrEqual(60);
+    expect(Math.abs(record.timeToExpire - referenceRecord.timeToExpire)).toBeLessThanOrEqual(1);
+    reference.onApplicationShutdown();
   });
 });
