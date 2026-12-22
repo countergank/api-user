@@ -1,0 +1,99 @@
+import { RedisService } from '../../redis/redis.service';
+import { RedisThrottlerStorage } from '../redis-throttler.storage';
+
+interface EvalCall {
+  script: string;
+  numKeys: number;
+  key: string;
+  ttl: number;
+}
+
+/** In-memory ioredis double for INCR + first-hit PEXPIRE + PTTL: the counters and windows Redis keeps. */
+class FakeRedis {
+  readonly counters = new Map<string, { totalHits: number; expiresAt: number | null }>();
+  readonly evals: EvalCall[] = [];
+
+  eval(script: string, numKeys: number, key: string, ttl: number): [number, number] {
+    this.evals.push({ script, numKeys, key, ttl });
+    const current = this.counters.get(key);
+    const totalHits = (current?.totalHits ?? 0) + 1;
+    const expiresAt =
+      totalHits === 1 ? Date.now() + ttl : (current?.expiresAt ?? null);
+    this.counters.set(key, { totalHits, expiresAt });
+    const pttl = expiresAt === null ? -1 : Math.max(0, expiresAt - Date.now());
+    return [totalHits, pttl];
+  }
+}
+
+describe('RedisThrottlerStorage', () => {
+  let redis: FakeRedis;
+  let redisService: jest.Mocked<Pick<RedisService, 'getClient'>>;
+  let storage: RedisThrottlerStorage;
+
+  beforeEach(() => {
+    redis = new FakeRedis();
+    redisService = {
+      getClient: jest.fn().mockReturnValue(redis),
+    };
+    storage = new RedisThrottlerStorage(redisService as unknown as RedisService);
+  });
+
+  it('starts a brand new key at 1 under the throttle: prefix', async () => {
+    const record = await storage.increment('abc123', 60_000);
+
+    expect(record.totalHits).toBe(1);
+    expect(redis.evals[0].key).toBe('throttle:abc123');
+    expect(redis.counters.has('throttle:abc123')).toBe(true);
+    expect(redis.counters.has('abc123')).toBe(false);
+  });
+
+  it('counts later hits of the same window and keeps the window it already had', async () => {
+    await storage.increment('abc123', 60_000);
+    const armedAt = redis.counters.get('throttle:abc123')?.expiresAt;
+    const second = await storage.increment('abc123', 60_000);
+    const third = await storage.increment('abc123', 60_000);
+
+    expect(second.totalHits).toBe(2);
+    expect(third.totalHits).toBe(3);
+    expect(armedAt).not.toBeNull();
+    expect(redis.counters.get('throttle:abc123')?.expiresAt).toBe(armedAt);
+  });
+
+  it('reaches the client through RedisService and issues a single eval per increment', async () => {
+    await storage.increment('abc123', 60_000);
+    await storage.increment('abc123', 60_000);
+
+    expect(redisService.getClient).toHaveBeenCalled();
+    expect(redis.evals).toHaveLength(2);
+    expect(redis.evals.every((call) => call.numKeys === 1)).toBe(true);
+  });
+
+  it('sends INCR and a conditional PEXPIRE in the same script, with the ttl in milliseconds', async () => {
+    await storage.increment('abc123', 60_000);
+
+    const { script, ttl } = redis.evals[0];
+    expect(ttl).toBe(60_000);
+    expect(script).toMatch(/redis\.call\(\s*'INCR',\s*KEYS\[1\]\s*\)/);
+    expect(script).toMatch(
+      /if\s+totalHits\s*==\s*1\s+then\s+redis\.call\(\s*'PEXPIRE',\s*KEYS\[1\],\s*ARGV\[1\]\s*\)/,
+    );
+    expect(script).toMatch(/redis\.call\(\s*'PTTL',\s*KEYS\[1\]\s*\)/);
+  });
+
+  it('reports timeToExpire as whole seconds derived from the remaining PTTL', async () => {
+    const record = await storage.increment('abc123', 59_400);
+
+    expect(record.timeToExpire).toBeGreaterThanOrEqual(59);
+    expect(record.timeToExpire).toBeLessThanOrEqual(60);
+    expect(Number.isInteger(record.timeToExpire)).toBe(true);
+  });
+
+  it('clamps a missing or perpetual expiry to zero seconds', async () => {
+    const record = await storage.increment('abc123', 60_000);
+    redis.counters.set('throttle:abc123', { totalHits: 1, expiresAt: null });
+    const withoutExpiry = await storage.increment('abc123', 60_000);
+
+    expect(record.totalHits).toBe(1);
+    expect(withoutExpiry.timeToExpire).toBe(0);
+  });
+});
