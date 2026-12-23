@@ -1,12 +1,21 @@
-import { DynamicModule, FactoryProvider } from '@nestjs/common';
+import { DynamicModule, FactoryProvider, Global, Module } from '@nestjs/common';
 import { MODULE_METADATA } from '@nestjs/common/constants';
-import { ThrottlerModule, ThrottlerModuleOptions, getOptionsToken } from '@nestjs/throttler';
+import { ConfigService } from '@nestjs/config';
+import { Test, TestingModule } from '@nestjs/testing';
+import { ThrottlerModule, ThrottlerModuleOptions, getOptionsToken, getStorageToken } from '@nestjs/throttler';
 import { RedisModule } from '../../config/redis/redis.module';
 import { RedisService } from '../../config/redis/redis.service';
 import { RedisThrottlerStorage } from '../../config/throttle/redis-throttler.storage';
 import { AppModule } from '../app.module';
 
 type ModuleEntry = DynamicModule | (new (...args: never[]) => unknown);
+
+@Global()
+@Module({
+  providers: [{ provide: ConfigService, useValue: { get: () => undefined } }],
+  exports: [ConfigService],
+})
+class ConfigServiceStubModule {}
 
 const importsOfAppModule = (): ModuleEntry[] =>
   (Reflect.getMetadata(MODULE_METADATA.IMPORTS, AppModule) as ModuleEntry[]) ?? [];
@@ -70,6 +79,17 @@ describe('AppModule throttler wiring', () => {
     expect(redisService.getClient).toHaveBeenCalled();
     expect(fakeClient.eval).toHaveBeenCalledTimes(1);
     expect(record).toEqual({ totalHits: 1, timeToExpire: 60 });
+  });
+
+  it('resolves the throttler storage through the real module graph', async () => {
+    const moduleRef: TestingModule = await Test.createTestingModule({
+      imports: [ConfigServiceStubModule, RedisModule, throttlerEntry()],
+    }).compile();
+
+    expect(moduleRef.get(RedisService)).toBeInstanceOf(RedisService);
+    expect(moduleRef.get(getStorageToken())).toBeInstanceOf(RedisThrottlerStorage);
+
+    await moduleRef.close();
   });
 
   it('imports RedisModule before the throttler module', () => {

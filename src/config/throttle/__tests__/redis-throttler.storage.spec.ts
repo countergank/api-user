@@ -1,6 +1,12 @@
-import { ThrottlerStorageService } from '@nestjs/throttler';
+import { ExecutionContext, Logger } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModuleOptions, ThrottlerStorageService } from '@nestjs/throttler';
 import { RedisService } from '../../redis/redis.service';
 import { RedisThrottlerStorage } from '../redis-throttler.storage';
+
+class ThrottledController {
+  handler(): void {}
+}
 
 interface EvalCall {
   script: string;
@@ -18,8 +24,7 @@ class FakeRedis {
     this.evals.push({ script, numKeys, key, ttl });
     const current = this.counters.get(key);
     const totalHits = (current?.totalHits ?? 0) + 1;
-    const expiresAt =
-      totalHits === 1 ? Date.now() + ttl : (current?.expiresAt ?? null);
+    const expiresAt = totalHits === 1 ? Date.now() + ttl : current?.expiresAt ?? null;
     this.counters.set(key, { totalHits, expiresAt });
     const pttl = expiresAt === null ? -1 : Math.max(0, expiresAt - Date.now());
     return [totalHits, pttl];
@@ -75,9 +80,7 @@ describe('RedisThrottlerStorage', () => {
     const { script, ttl } = redis.evals[0];
     expect(ttl).toBe(60_000);
     expect(script).toMatch(/redis\.call\(\s*'INCR',\s*KEYS\[1\]\s*\)/);
-    expect(script).toMatch(
-      /if\s+totalHits\s*==\s*1\s+then\s+redis\.call\(\s*'PEXPIRE',\s*KEYS\[1\],\s*ARGV\[1\]\s*\)/,
-    );
+    expect(script).toMatch(/if\s+totalHits\s*==\s*1\s+then\s+redis\.call\(\s*'PEXPIRE',\s*KEYS\[1\],\s*ARGV\[1\]\s*\)/);
     expect(script).toMatch(/redis\.call\(\s*'PTTL',\s*KEYS\[1\]\s*\)/);
   });
 
@@ -96,6 +99,58 @@ describe('RedisThrottlerStorage', () => {
 
     expect(record.totalHits).toBe(1);
     expect(withoutExpiry.timeToExpire).toBe(0);
+  });
+
+  it('fails open and logs a warning when Redis rejects the increment', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(redis, 'eval').mockImplementation(() => {
+      throw new Error('ECONNREFUSED 127.0.0.1:6379');
+    });
+
+    const record = await storage.increment('abc123', 60_000);
+
+    expect(record).toEqual({ totalHits: 0, timeToExpire: 0 });
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(String(warnSpy.mock.calls[0][0])).toContain('throttle:abc123');
+    warnSpy.mockRestore();
+  });
+
+  it('fails open when no Redis client is available yet', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    redisService.getClient.mockReturnValue(undefined as never);
+
+    const record = await storage.increment('abc123', 60_000);
+
+    expect(record).toEqual({ totalHits: 0, timeToExpire: 0 });
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
+
+  it('admits a request through the real ThrottlerGuard while Redis is down', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(redis, 'eval').mockImplementation(() => {
+      throw new Error('ECONNREFUSED 127.0.0.1:6379');
+    });
+    const options = {
+      throttlers: [{ name: 'default', limit: 1, ttl: 60_000 }],
+    } as ThrottlerModuleOptions;
+    const guard = new ThrottlerGuard(options, storage, new Reflector());
+    await guard.onModuleInit();
+
+    const res = { header: jest.fn() };
+    const context = {
+      getClass: () => ThrottledController,
+      getHandler: () => ThrottledController.prototype.handler,
+      switchToHttp: () => ({
+        getRequest: () => ({ ip: '127.0.0.1', headers: {} }),
+        getResponse: () => res,
+      }),
+    } as unknown as ExecutionContext;
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(res.header).toHaveBeenCalledWith('X-RateLimit-Limit', 1);
+    expect(res.header).toHaveBeenCalledWith('X-RateLimit-Remaining', 1);
+    warnSpy.mockRestore();
   });
 
   it('reports timeToExpire in the same unit as the package reference storage', async () => {
