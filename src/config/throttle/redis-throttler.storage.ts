@@ -1,5 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { ThrottlerStorage } from '@nestjs/throttler';
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import { RedisService } from '../redis/redis.service';
 
 const KEY_PREFIX = 'throttle:';
@@ -15,8 +15,9 @@ return { totalHits, pttl }`;
 
 /** `ttl` arrives in milliseconds and is written with PEXPIRE; the record needs whole seconds. */
 @Injectable()
-export class RedisThrottlerStorage implements ThrottlerStorage {
+export class RedisThrottlerStorage implements ThrottlerStorage, OnApplicationShutdown {
   private readonly logger = new Logger(RedisThrottlerStorage.name);
+  private readonly fallback = new ThrottlerStorageService();
 
   constructor(private readonly redisService: RedisService) {}
 
@@ -33,12 +34,15 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
       // pins the unit here.
       return { totalHits, timeToExpire: Math.max(0, Math.floor(pttl / 1000)) };
     } catch (error) {
-      // Fail open: a Redis outage must not turn every throttled route into an
-      // error. Zero never exceeds a positive limit, so the guard admits the request.
-      this.logger.warn(
-        `Throttler increment failed for ${redisKey}: ${(error as Error).message}. Allowing the request.`,
-      );
-      return { totalHits: 0, timeToExpire: 0 };
+      // Degrade rather than disable the limiter: while Redis is unreachable the
+      // counter falls back to this process's memory, so the limits still apply
+      // per instance instead of admitting every request.
+      this.logger.warn(`Throttler increment failed for ${redisKey}: ${(error as Error).message}. Counting in memory.`);
+      return this.fallback.increment(key, ttl);
     }
+  }
+
+  onApplicationShutdown(): void {
+    this.fallback.onApplicationShutdown();
   }
 }
