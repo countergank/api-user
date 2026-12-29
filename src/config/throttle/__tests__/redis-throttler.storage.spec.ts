@@ -141,6 +141,30 @@ describe('RedisThrottlerStorage', () => {
     expect(String(warnSpy.mock.calls[1][0])).toContain('throttle:abc123');
   });
 
+  it('drops the suppressed count once Redis recovers', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const failing = () =>
+      jest.spyOn(redis, 'eval').mockImplementation(() => {
+        throw new Error('ECONNREFUSED 127.0.0.1:6379');
+      });
+
+    const firstOutage = failing();
+    await storage.increment('abc123', 60_000);
+    await storage.increment('abc123', 60_000);
+
+    firstOutage.mockRestore();
+    await storage.increment('abc123', 60_000);
+
+    nowSpy.mockReturnValue(1_000_000 + 60_000);
+    const secondOutage = failing();
+    await storage.increment('abc123', 60_000);
+    secondOutage.mockRestore();
+
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(String(warnSpy.mock.calls[1][0])).not.toContain('similar failures suppressed');
+  });
+
   it('falls back to the in-memory counter when no Redis client is available yet', async () => {
     const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     redisService.getClient.mockReturnValue(undefined as never);

@@ -33,6 +33,9 @@ export class RedisThrottlerStorage implements ThrottlerStorage, OnApplicationShu
       const client = this.redisService.getClient();
       const [totalHits, pttl] = (await client.eval(INCREMENT_SCRIPT, 1, redisKey, ttl)) as [number, number];
 
+      // Recovery clears the tally, so a later outage cannot report failures from an old one.
+      this.suppressedWarnings = 0;
+
       // ThrottlerGuard writes timeToExpire into Retry-After and X-RateLimit-Reset,
       // which count seconds; the package's in-memory storage floors its expiry the
       // same way (ThrottlerStorageService.getExpirationTime), and D1 of the proposal
