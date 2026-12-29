@@ -329,6 +329,42 @@ describe('ParameterRegistry', () => {
       }
     });
 
+    it('declares throttle windows in milliseconds (throttler v5)', () => {
+      const ttlDefaults = Object.fromEntries(
+        PARAMETER_DEFINITIONS.filter((d) => d.group === 'throttle' && d.key.endsWith('_TTL')).map((d) => [
+          d.key,
+          d.default,
+        ]),
+      );
+
+      expect(ttlDefaults).toEqual({
+        THROTTLE_TTL: 60_000,
+        LOGIN_THROTTLE_TTL: 60_000,
+        REGISTER_THROTTLE_TTL: 60_000,
+        FORGOT_PASSWORD_THROTTLE_TTL: 300_000,
+        TWO_FACTOR_CHALLENGE_THROTTLE_TTL: 60_000,
+        TWO_FACTOR_DISABLE_THROTTLE_TTL: 60_000,
+      });
+    });
+
+    it('keeps the throttle limits unchanged', () => {
+      const limitDefaults = Object.fromEntries(
+        PARAMETER_DEFINITIONS.filter((d) => d.group === 'throttle' && d.key.endsWith('_LIMIT')).map((d) => [
+          d.key,
+          d.default,
+        ]),
+      );
+
+      expect(limitDefaults).toEqual({
+        THROTTLE_LIMIT: 10,
+        LOGIN_THROTTLE_LIMIT: 5,
+        REGISTER_THROTTLE_LIMIT: 3,
+        FORGOT_PASSWORD_THROTTLE_LIMIT: 3,
+        TWO_FACTOR_CHALLENGE_THROTTLE_LIMIT: 10,
+        TWO_FACTOR_DISABLE_THROTTLE_LIMIT: 5,
+      });
+    });
+
     it('should have all params with ttl set to 300', () => {
       for (const param of PARAMETER_DEFINITIONS) {
         expect(param.ttl).toBe(300);

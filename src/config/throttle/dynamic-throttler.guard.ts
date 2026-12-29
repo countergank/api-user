@@ -10,6 +10,7 @@ import {
   InjectThrottlerOptions,
   InjectThrottlerStorage,
 } from '@nestjs/throttler';
+import { THROTTLER_TTL } from '@nestjs/throttler/dist/throttler.constants';
 import { ParameterService } from '../parameters/parameter.service';
 
 interface RouteThrottleConfig {
@@ -70,6 +71,17 @@ export class DynamicThrottlerGuard extends ThrottlerGuard {
     getTracker: ThrottlerGetTrackerFunction,
     generateKey: ThrottlerGenerateKeyFunction,
   ): Promise<boolean> {
+    // An explicit @Throttle on the handler or controller is the route's own
+    // budget: the parameter map only fills the routes that declare none (#586).
+    const handler = context.getHandler();
+    const explicitTtl =
+      handler !== undefined
+        ? this.reflector.getAllAndOverride<number>(THROTTLER_TTL + throttler.name, [handler, context.getClass()])
+        : undefined;
+    if (explicitTtl !== undefined) {
+      return super.handleRequest(context, limit, ttl, throttler, getTracker, generateKey);
+    }
+
     const { req } = this.getRequestResponse(context);
     // Only the pathname is classified, and only after dropping the query string
     // and any trailing slash: Nest treats `/auth/2fa/disable/` as the same

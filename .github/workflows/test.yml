@@ -71,7 +71,7 @@ jobs:
           REDIS_HOST: localhost
           REDIS_PORT: '6379'
           THROTTLE_LIMIT: '100'
-          THROTTLE_TTL: '60'
+          THROTTLE_TTL: '60000'
           FRONTEND_URL: http://localhost:5173
           EMAIL_ENABLED: 'false'
           EMAIL_PROVIDER: smtp
@@ -100,13 +100,13 @@ jobs:
           REDIS_HOST: localhost
           REDIS_PORT: '6379'
           THROTTLE_LIMIT: '100'
-          THROTTLE_TTL: '60'
+          THROTTLE_TTL: '60000'
           LOGIN_THROTTLE_LIMIT: '100'
-          LOGIN_THROTTLE_TTL: '60'
+          LOGIN_THROTTLE_TTL: '60000'
           REGISTER_THROTTLE_LIMIT: '100'
-          REGISTER_THROTTLE_TTL: '60'
+          REGISTER_THROTTLE_TTL: '60000'
           FORGOT_PASSWORD_THROTTLE_LIMIT: '100'
-          FORGOT_PASSWORD_THROTTLE_TTL: '60'
+          FORGOT_PASSWORD_THROTTLE_TTL: '300000'
           MAX_LOGIN_ATTEMPTS: '100'
           LOCKOUT_DURATION_MINUTES: '1'
           FRONTEND_URL: http://localhost:5173
