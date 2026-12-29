@@ -94,7 +94,10 @@ export function ApplyAuditLogsDoc() {
     }),
     ApiResponse({ status: 401, description: 'Unauthorized. Valid JWT required.' }),
     ApiResponse({ status: 403, description: 'Forbidden. Admin role required.' }),
-    ApiBadRequestResponse({ description: 'Bad Request. Invalid filter parameters.', type: BadRequestDTO }),
+    ApiBadRequestResponse({
+      description: 'Bad Request. Invalid filter parameters (FROM_AFTER_TO when from is after to).',
+      type: BadRequestDTO,
+    }),
     ApiInternalServerErrorResponse({ description: 'Internal Server Error', type: InternalErrorDTO }),
   );
 }

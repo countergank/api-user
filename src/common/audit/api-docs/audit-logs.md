@@ -54,6 +54,9 @@ Retrieve paginated audit logs with filtering options. Requires ADMIN role.
 | `page` | number | No | Page number (1-indexed, default: 1) |
 | `limit` | number | No | Items per page (1-100, default: 20) |
 
+An inverted range (`from` later than `to`) is rejected with `400 UA-COM-005` and
+`details: [{ property: "to", constraints: ["FROM_AFTER_TO"] }]`.
+
 #### Response
 
 ```json

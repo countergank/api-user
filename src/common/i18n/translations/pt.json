@@ -47,6 +47,7 @@
     "PAGE_MIN": "a página deve ser maior ou igual a 1",
     "LIMIT_MIN": "o limite deve ser maior ou igual a 1",
     "LIMIT_MAX": "o limite não deve ser maior que 100",
+    "FROM_AFTER_TO": "a data inicial não pode ser posterior à data final",
     "PAGE_INTEGER": "a página deve ser um número inteiro",
     "LIMIT_INTEGER": "o limite deve ser um número inteiro",
     "ACTIVE_BOOLEAN": "active deve ser um valor booleano (true ou false)",

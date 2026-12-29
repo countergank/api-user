@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsDate, IsOptional, IsString, Max, Min } from 'class-validator';
+import { FromNotAfterTo } from '../../decorators/from-not-after-to.decorator';
 
 /**
  * DTO for filtering audit log queries.
@@ -56,6 +57,7 @@ export class AuditLogFilterDTO {
   })
   @IsOptional()
   @IsDate()
+  @FromNotAfterTo('from')
   @Transform(({ value }) => (value ? new Date(value) : undefined))
   to?: Date;
 

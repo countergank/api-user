@@ -47,6 +47,7 @@
     "PAGE_MIN": "page must be greater than or equal to 1",
     "LIMIT_MIN": "limit must be greater than or equal to 1",
     "LIMIT_MAX": "limit must not be greater than 100",
+    "FROM_AFTER_TO": "from must not be after to",
     "PAGE_INTEGER": "page must be an integer",
     "LIMIT_INTEGER": "limit must be an integer",
     "ACTIVE_BOOLEAN": "active must be a boolean value (true or false)",

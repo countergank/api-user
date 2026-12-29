@@ -49,6 +49,25 @@ describe(AuditLogFilterDTO.name, () => {
     expect(dto.to).toBeUndefined();
   });
 
+  it('rejects a range where from is after to', async () => {
+    const { errors } = await validateFilter({ from: '2026-12-29', to: '2026-12-28' });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].property).toBe('to');
+    expect(Object.keys(errors[0].constraints ?? {})).toEqual(['FROM_AFTER_TO']);
+  });
+
+  it('accepts a range whose bounds are equal and a range with only one bound', async () => {
+    const sameDay = await validateFilter({ from: '2026-12-28', to: '2026-12-28' });
+    expect(sameDay.errors).toHaveLength(0);
+
+    const onlyFrom = await validateFilter({ from: '2026-12-28' });
+    expect(onlyFrom.errors).toHaveLength(0);
+
+    const onlyTo = await validateFilter({ to: '2026-12-28' });
+    expect(onlyTo.errors).toHaveLength(0);
+  });
+
   it('still accepts the remaining filters alongside a date range', async () => {
     const { dto, errors } = await validateFilter({
       userId: '507f191e810c19729de860ea',
