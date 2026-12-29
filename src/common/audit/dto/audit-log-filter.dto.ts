@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, IsISO8601, Min, Max } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
+import { IsDate, IsOptional, IsString, Max, Min } from 'class-validator';
 
 /**
  * DTO for filtering audit log queries.
@@ -43,19 +43,19 @@ export class AuditLogFilterDTO {
 
   @ApiPropertyOptional({
     example: '2024-01-01T00:00:00.000Z',
-    description: 'Filter from date (ISO 8601)',
+    description: 'Filter from date (ISO 8601 date or full timestamp)',
   })
   @IsOptional()
-  @IsISO8601()
+  @IsDate()
   @Transform(({ value }) => (value ? new Date(value) : undefined))
   from?: Date;
 
   @ApiPropertyOptional({
     example: '2024-12-31T23:59:59.999Z',
-    description: 'Filter to date (ISO 8601)',
+    description: 'Filter to date (ISO 8601 date or full timestamp)',
   })
   @IsOptional()
-  @IsISO8601()
+  @IsDate()
   @Transform(({ value }) => (value ? new Date(value) : undefined))
   to?: Date;
 
