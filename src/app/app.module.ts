@@ -11,8 +11,10 @@ import { ConfigModuleOption } from '../config/custom-module-options/config-modul
 import { MongooseModuleOption } from '../config/custom-module-options/mongoose-module-option';
 import { AppConfigModule } from '../config/app-config.module';
 import { DynamicThrottlerGuard } from '../config/throttle/dynamic-throttler.guard';
+import { RedisThrottlerStorage } from '../config/throttle/redis-throttler.storage';
 import { ExampleMicroservice } from '../config/custom-providers/microservices';
 import { RedisModule } from '../config/redis/redis.module';
+import { RedisService } from '../config/redis/redis.service';
 import { CacheModule } from '../config/cache/cache.module';
 import { CacheWarmupService } from '../config/cache/cache-warmup.service';
 import { CacheAdminModule } from '../config/cache/cache-admin.module';
@@ -62,16 +64,22 @@ import { AppService } from './service/app.service';
     AppConfigModule,
     MongooseModule.forRootAsync({ useClass: MongooseModuleOption }),
     EventEmitterModule.forRoot(),
-    ThrottlerModule.forRoot({
-      throttlers: [
-        {
-          ttl: 60,
-          limit: 10,
-        },
-      ],
+    // Resolved during module initialization: the throttler factory injects RedisService
+    RedisModule,
+    ThrottlerModule.forRootAsync({
+      imports: [RedisModule],
+      inject: [RedisService],
+      useFactory: (redisService: RedisService) => ({
+        throttlers: [
+          {
+            ttl: 60,
+            limit: 10,
+          },
+        ],
+        storage: new RedisThrottlerStorage(redisService),
+      }),
     }),
     TerminusModule,
-    RedisModule,
     CacheModule,
     CacheAdminModule,
     ParameterModule,
