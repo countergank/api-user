@@ -44,6 +44,10 @@ describe('RedisThrottlerStorage', () => {
     storage = new RedisThrottlerStorage(redisService as unknown as RedisService);
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('starts a brand new key at 1 under the throttle: prefix', async () => {
     const record = await storage.increment('abc123', 60_000);
 
@@ -112,9 +116,29 @@ describe('RedisThrottlerStorage', () => {
 
     expect(first.totalHits).toBe(1);
     expect(second.totalHits).toBe(2);
-    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(String(warnSpy.mock.calls[0][0])).toContain('throttle:abc123');
-    warnSpy.mockRestore();
+  });
+
+  it('warns once per window and reports the suppressed failures on the next warning', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    jest.spyOn(redis, 'eval').mockImplementation(() => {
+      throw new Error('ECONNREFUSED 127.0.0.1:6379');
+    });
+
+    await storage.increment('abc123', 60_000);
+    await storage.increment('abc123', 60_000);
+    await storage.increment('abc123', 60_000);
+
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    nowSpy.mockReturnValue(1_000_000 + 60_000);
+    await storage.increment('abc123', 60_000);
+
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(String(warnSpy.mock.calls[1][0])).toContain('2 similar failures suppressed');
+    expect(String(warnSpy.mock.calls[1][0])).toContain('throttle:abc123');
   });
 
   it('falls back to the in-memory counter when no Redis client is available yet', async () => {
@@ -125,7 +149,6 @@ describe('RedisThrottlerStorage', () => {
 
     expect(record.totalHits).toBe(1);
     expect(warnSpy).toHaveBeenCalledTimes(1);
-    warnSpy.mockRestore();
   });
 
   it('clears the in-memory fallback timers on shutdown', () => {
@@ -138,7 +161,7 @@ describe('RedisThrottlerStorage', () => {
   });
 
   it('keeps enforcing the limit through the real ThrottlerGuard while Redis is down', async () => {
-    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     jest.spyOn(redis, 'eval').mockImplementation(() => {
       throw new Error('ECONNREFUSED 127.0.0.1:6379');
     });
@@ -162,7 +185,6 @@ describe('RedisThrottlerStorage', () => {
     expect(res.header).toHaveBeenCalledWith('X-RateLimit-Limit', 1);
     expect(res.header).toHaveBeenCalledWith('X-RateLimit-Remaining', 0);
     await expect(guard.canActivate(context)).rejects.toThrow(ThrottlerException);
-    warnSpy.mockRestore();
   });
 
   it('reports timeToExpire in the same unit as the package reference storage', async () => {
