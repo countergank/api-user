@@ -62,11 +62,13 @@ describe('AppModule throttler wiring', () => {
     expect(provider.inject).toContain(RedisService);
   });
 
-  it('keeps the module-level defaults of ttl 60 and limit 10', async () => {
+  it('keeps the module-level defaults in milliseconds (ttl 60_000, limit 10)', async () => {
     const options = (await optionsProvider().useFactory?.(redisService)) as ThrottlerModuleOptions;
 
     expect(Array.isArray(options)).toBe(false);
-    expect((options as Exclude<ThrottlerModuleOptions, unknown[]>).throttlers).toEqual([{ ttl: 60, limit: 10 }]);
+    expect((options as Exclude<ThrottlerModuleOptions, unknown[]>).throttlers).toEqual([
+      { ttl: 60_000, limit: 10 },
+    ]);
   });
 
   it('registers the Redis storage, counting against the injected RedisService', async () => {

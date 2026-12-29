@@ -48,6 +48,7 @@ export const PARAMETER_DEFINITIONS: ParameterDefinition[] = [
     group: 'email',
     ttl: 300,
   },
+  // Throttle TTL defaults are milliseconds (throttler v5).
   {
     key: 'THROTTLE_LIMIT',
     type: 'number',
@@ -59,7 +60,7 @@ export const PARAMETER_DEFINITIONS: ParameterDefinition[] = [
   {
     key: 'THROTTLE_TTL',
     type: 'number',
-    default: 60,
+    default: 60_000,
     group: 'throttle',
     ttl: 300,
     validate: IS_INT_MIN_1,
@@ -75,7 +76,7 @@ export const PARAMETER_DEFINITIONS: ParameterDefinition[] = [
   {
     key: 'LOGIN_THROTTLE_TTL',
     type: 'number',
-    default: 60,
+    default: 60_000,
     group: 'throttle',
     ttl: 300,
     validate: IS_INT_MIN_1,
@@ -91,7 +92,7 @@ export const PARAMETER_DEFINITIONS: ParameterDefinition[] = [
   {
     key: 'REGISTER_THROTTLE_TTL',
     type: 'number',
-    default: 60,
+    default: 60_000,
     group: 'throttle',
     ttl: 300,
     validate: IS_INT_MIN_1,
@@ -107,7 +108,7 @@ export const PARAMETER_DEFINITIONS: ParameterDefinition[] = [
   {
     key: 'FORGOT_PASSWORD_THROTTLE_TTL',
     type: 'number',
-    default: 300,
+    default: 300_000,
     group: 'throttle',
     ttl: 300,
     validate: IS_INT_MIN_1,
@@ -123,7 +124,7 @@ export const PARAMETER_DEFINITIONS: ParameterDefinition[] = [
   {
     key: 'TWO_FACTOR_CHALLENGE_THROTTLE_TTL',
     type: 'number',
-    default: 60,
+    default: 60_000,
     group: 'throttle',
     ttl: 300,
     validate: IS_INT_MIN_1,
@@ -139,7 +140,7 @@ export const PARAMETER_DEFINITIONS: ParameterDefinition[] = [
   {
     key: 'TWO_FACTOR_DISABLE_THROTTLE_TTL',
     type: 'number',
-    default: 60,
+    default: 60_000,
     group: 'throttle',
     ttl: 300,
     validate: IS_INT_MIN_1,

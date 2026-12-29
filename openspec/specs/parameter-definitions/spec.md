@@ -20,13 +20,17 @@ Registrar nuevas definiciones de parámetros en `ParameterRegistry` para cubrir 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `THROTTLE_LIMIT` | `number` | `10` | Global rate limit max requests |
-| `THROTTLE_TTL` | `number` | `60` | Global rate limit TTL in seconds |
+| `THROTTLE_TTL` | `number` | `60000` | Global rate limit TTL in milliseconds (throttler v5) |
 | `LOGIN_THROTTLE_LIMIT` | `number` | `5` | Login endpoint max requests |
-| `LOGIN_THROTTLE_TTL` | `number` | `60` | Login endpoint TTL |
+| `LOGIN_THROTTLE_TTL` | `number` | `60000` | Login endpoint TTL in milliseconds |
 | `REGISTER_THROTTLE_LIMIT` | `number` | `3` | Register endpoint max requests |
-| `REGISTER_THROTTLE_TTL` | `number` | `60` | Register endpoint TTL |
+| `REGISTER_THROTTLE_TTL` | `number` | `60000` | Register endpoint TTL in milliseconds |
 | `FORGOT_PASSWORD_THROTTLE_LIMIT` | `number` | `3` | Forgot password max requests |
-| `FORGOT_PASSWORD_THROTTLE_TTL` | `number` | `300` | Forgot password TTL (5 min) |
+| `FORGOT_PASSWORD_THROTTLE_TTL` | `number` | `300000` | Forgot password TTL in milliseconds (5 min) |
+| `TWO_FACTOR_CHALLENGE_THROTTLE_LIMIT` | `number` | `10` | Second-factor challenge max requests |
+| `TWO_FACTOR_CHALLENGE_THROTTLE_TTL` | `number` | `60000` | Second-factor challenge TTL in milliseconds |
+| `TWO_FACTOR_DISABLE_THROTTLE_LIMIT` | `number` | `5` | Second-factor disable max requests |
+| `TWO_FACTOR_DISABLE_THROTTLE_TTL` | `number` | `60000` | Second-factor disable TTL in milliseconds |
 
 ## Validation Rules
 - All `_PORT` and `_LIMIT` / `_TTL` params: `isInt({ min: 1 })`
