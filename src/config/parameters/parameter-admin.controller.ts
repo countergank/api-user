@@ -18,6 +18,7 @@ import { UpdateParameterDto } from './dto/update-parameter.dto';
 import { ParameterService } from './parameter.service';
 import { ParameterEntry } from './parameter.types';
 
+// TTL is in milliseconds (throttler v5).
 @Controller('admin/parameters')
 @UseGuards(JwtAuthGuard, PermissionGuard, RolesGuard)
 @Roles(UserRole.ADMIN)
@@ -27,7 +28,7 @@ export class ParameterAdminController {
   @ApplyFindAllParametersDoc()
   @Get()
   @RequirePermissions('parameter:read')
-  @Throttle({ default: { limit: 30, ttl: 60 } })
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async findAll(@Query() query: CollectionPaginationQueryDTO): Promise<PaginatedResponseDTO<ParameterEntry>> {
     return this.parameterService.findPaginated({ page: query.page, limit: query.limit });
   }
@@ -35,7 +36,7 @@ export class ParameterAdminController {
   @ApplyFindByGroupParametersDoc()
   @Get(':group')
   @RequirePermissions('parameter:read')
-  @Throttle({ default: { limit: 30, ttl: 60 } })
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async findByGroup(
     @Param('group') group: string,
     @Query() query: CollectionPaginationQueryDTO,
@@ -46,7 +47,7 @@ export class ParameterAdminController {
   @ApplyUpdateParameterDoc()
   @Put(':key')
   @RequirePermissions('parameter:update')
-  @Throttle({ default: { limit: 10, ttl: 60 } })
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @AuditAction({ action: 'PARAMETER_UPDATE', resource: 'parameter' })
   async update(@Param('key') key: string, @Body() dto: UpdateParameterDto): Promise<ParameterEntry> {
     return this.parameterService.update(key, dto.value);

@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { THROTTLER_LIMIT, THROTTLER_TTL } from '@nestjs/throttler/dist/throttler.constants';
 import { PaginatedResponseDTO } from '../../../common/dto/paginated-response.dto';
 import { DomainError } from '../../../common/errors/domain.error';
 import { ParameterAdminController } from '../parameter-admin.controller';
@@ -48,6 +49,27 @@ describe(ParameterAdminController.name, () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  describe('throttle metadata', () => {
+    const throttlerName = 'default';
+
+    const windowOf = (handler: unknown): { limit?: number; ttl?: number } => ({
+      limit: Reflect.getMetadata(`${THROTTLER_LIMIT}${throttlerName}`, handler),
+      ttl: Reflect.getMetadata(`${THROTTLER_TTL}${throttlerName}`, handler),
+    });
+
+    it('declares every route window in milliseconds (throttler v5)', () => {
+      expect(windowOf(ParameterAdminController.prototype.findAll).ttl).toBe(60_000);
+      expect(windowOf(ParameterAdminController.prototype.findByGroup).ttl).toBe(60_000);
+      expect(windowOf(ParameterAdminController.prototype.update).ttl).toBe(60_000);
+    });
+
+    it('keeps the existing per-route limits', () => {
+      expect(windowOf(ParameterAdminController.prototype.findAll).limit).toBe(30);
+      expect(windowOf(ParameterAdminController.prototype.findByGroup).limit).toBe(30);
+      expect(windowOf(ParameterAdminController.prototype.update).limit).toBe(10);
+    });
   });
 
   describe('findAll', () => {
