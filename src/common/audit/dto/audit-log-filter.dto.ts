@@ -1,7 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsDate, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsDate, IsOptional, IsString, Max, Min, isISO8601 } from 'class-validator';
 import { FromNotAfterTo } from '../../decorators/from-not-after-to.decorator';
+
+function toIsoDate(value: unknown): unknown {
+  if (!value) return undefined;
+
+  return typeof value === 'string' && isISO8601(value) ? new Date(value) : value;
+}
 
 /**
  * DTO for filtering audit log queries.
@@ -44,21 +50,21 @@ export class AuditLogFilterDTO {
 
   @ApiPropertyOptional({
     example: '2024-01-01T00:00:00.000Z',
-    description: 'Filter from date (ISO 8601 date or full timestamp)',
+    description: 'Filter from date (ISO 8601; date-only means 00:00:00.000Z UTC)',
   })
   @IsOptional()
   @IsDate()
-  @Transform(({ value }) => (value ? new Date(value) : undefined))
+  @Transform(({ value }) => toIsoDate(value))
   from?: Date;
 
   @ApiPropertyOptional({
     example: '2024-12-31T23:59:59.999Z',
-    description: 'Filter to date (ISO 8601 date or full timestamp)',
+    description: 'Filter to date (ISO 8601; date-only means 00:00:00.000Z UTC)',
   })
   @IsOptional()
   @IsDate()
-  @FromNotAfterTo('from')
-  @Transform(({ value }) => (value ? new Date(value) : undefined))
+  @FromNotAfterTo<AuditLogFilterDTO>('from')
+  @Transform(({ value }) => toIsoDate(value))
   to?: Date;
 
   @ApiPropertyOptional({

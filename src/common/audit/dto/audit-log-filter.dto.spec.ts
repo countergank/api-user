@@ -49,6 +49,18 @@ describe(AuditLogFilterDTO.name, () => {
     expect(dto.to).toBeUndefined();
   });
 
+  it('rejects date strings that JavaScript parses but ISO 8601 does not allow', async () => {
+    const slash = await validateFilter({ from: '12/28/2026' });
+
+    expect(slash.errors).toHaveLength(1);
+    expect(slash.errors[0].property).toBe('from');
+
+    const monthName = await validateFilter({ to: 'Dec 28, 2026' });
+
+    expect(monthName.errors).toHaveLength(1);
+    expect(monthName.errors[0].property).toBe('to');
+  });
+
   it('rejects a range where from is after to', async () => {
     const { errors } = await validateFilter({ from: '2026-12-29', to: '2026-12-28' });
 
