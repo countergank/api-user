@@ -122,6 +122,36 @@ describe('Audit Logs (e2e)', () => {
       expect(response.body.limit).toBe(5);
       expect(response.body.data.length).toBeLessThanOrEqual(5);
     });
+
+    it('should accept date-only and full ISO bounds on from and to', async () => {
+      const dateOnlyFrom = await request(app.getHttpServer())
+        .get('/admin/audit-logs?from=2099-01-01')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+
+      expect(dateOnlyFrom.body.total).toBe(0);
+      expect(dateOnlyFrom.body.data).toEqual([]);
+
+      const timestampTo = await request(app.getHttpServer())
+        .get('/admin/audit-logs?to=2000-01-01T00:00:00.000Z')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+
+      expect(timestampTo.body.total).toBe(0);
+      expect(timestampTo.body.data).toEqual([]);
+    });
+
+    it('should reject an inverted date range with FROM_AFTER_TO', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/admin/audit-logs?from=2026-12-29&to=2026-12-28')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(400);
+
+      expect(response.body.statusCode).toBe(400);
+      expect(response.body.code).toBe('UA-COM-005');
+      expect(response.body.message).toBe('Validation failed');
+      expect(response.body.details).toEqual([{ property: 'to', constraints: ['FROM_AFTER_TO'] }]);
+    });
   });
 
   describe('Audit log creation via HTTP requests', () => {

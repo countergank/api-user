@@ -48,11 +48,14 @@ Retrieve paginated audit logs with filtering options. Requires ADMIN role.
 | `userId` | string | No | Filter by user ID |
 | `action` | string | No | Filter by action name (e.g., `user.create`, `auth.login`) |
 | `resource` | string | No | Filter by resource type (`user`, `auth`, `role`, `permission`) |
-| `from` | ISO 8601 | No | Filter from date |
-| `to` | ISO 8601 | No | Filter to date |
+| `from` | ISO 8601 | No | Filter from date (`YYYY-MM-DD` is read as `T00:00:00.000Z`, or send a full timestamp, e.g. `2024-01-01T00:00:00.000Z`) |
+| `to` | ISO 8601 | No | Filter to date (`YYYY-MM-DD` is read as `T00:00:00.000Z`; send `T23:59:59.999Z` to include the whole day) |
 | `ipAddress` | string | No | Filter by IP address |
 | `page` | number | No | Page number (1-indexed, default: 1) |
 | `limit` | number | No | Items per page (1-100, default: 20) |
+
+An inverted range (`from` later than `to`) is rejected with `400 UA-COM-005` and
+`details: [{ property: "to", constraints: ["FROM_AFTER_TO"] }]`.
 
 #### Response
 
