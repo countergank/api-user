@@ -2,7 +2,7 @@
 
 ## Overview
 
-Request throttling for public auth endpoints using `@nestjs/throttler` with in-memory storage. Protects login, register, forgot-password, and other auth endpoints against abuse. Limits are configurable via environment variables, with stricter thresholds on login and forgot-password than on register and verification endpoints.
+Request throttling for public auth endpoints using `@nestjs/throttler` with shared Redis storage (`RedisThrottlerStorage`, counters under the `throttle:` key prefix). Counters live in Redis so every API instance enforces one budget per client; when Redis is unreachable the limiter keeps applying its limits by counting in the failing process's memory instead of admitting every request. Protects login, register, forgot-password, and other auth endpoints against abuse. Limits come from `ParameterService` (env-var backed) and are applied by `DynamicThrottlerGuard`, with stricter thresholds on login and forgot-password than on register and verification endpoints.
 
 ## Requirements
 
@@ -12,12 +12,14 @@ Request throttling for public auth endpoints using `@nestjs/throttler` with in-m
 | RL-02 | Register endpoint rate-limited | POST /auth/register MUST return 429 when the per-IP limit is exceeded within the configured TTL window |
 | RL-03 | Forgot-password endpoint rate-limited | POST /auth/forgot-password MUST return 429 when the per-IP limit is exceeded within the configured TTL window |
 | RL-04 | Configurable via environment variables | All throttle limits and TTLs MUST be configurable via env vars: `THROTTLE_TTL`, `THROTTLE_LIMIT`, `LOGIN_THROTTLE_TTL`, `LOGIN_THROTTLE_LIMIT`, `REGISTER_THROTTLE_TTL`, `REGISTER_THROTTLE_LIMIT`, `FORGOT_PASSWORD_THROTTLE_TTL`, `FORGOT_PASSWORD_THROTTLE_LIMIT` |
-| RL-05 | Retry-After header on 429 | Every 429 response MUST include a `Retry-After` header indicating seconds until the window resets |
+| RL-05 | Retry-After header on 429 | Every 429 response MUST include a `Retry-After` header indicating seconds until the window resets — TTLs are configured in milliseconds and the reported value is the remaining Redis `PTTL` floored to whole seconds |
 | RL-06 | Stricter limits on login | Login and forgot-password endpoints MUST have lower limits and/or shorter TTLs than register and verification endpoints (defaults: login 5 req/60s, register 10 req/60s) |
 | RL-07 | Valid requests within limit pass | Requests within the configured limit MUST be processed normally and return their expected status codes (200, 201, 400, 401, etc.) |
-| RL-08 | Throttler applied to all auth endpoints | All public auth endpoints (login, register, forgot-password, reset-password, verify-email, confirm-email-change, resend-verification, refresh) MUST have `@Throttle()` decorators applied |
-| RL-09 | ThrottlerModule registered in AppModule | `ThrottlerModule.forRoot()` MUST be registered in `AppModule` with default TTL and limit values |
+| RL-08 | Throttler applied to all auth endpoints | All public auth endpoints (login, register, forgot-password, reset-password, verify-email, confirm-email-change, resend-verification, refresh) MUST be rate-limited by `DynamicThrottlerGuard` registered as a global `APP_GUARD`; their per-route budget comes from `ParameterService` (`THROTTLE_*`, `LOGIN_*`, `REGISTER_*`, `FORGOT_PASSWORD_*`, `TWO_FACTOR_CHALLENGE_*`, `TWO_FACTOR_DISABLE_*`), and NO `@Throttle()` decorator is applied in `auth.controller.ts` |
+| RL-09 | ThrottlerModule registered in AppModule | `ThrottlerModule.forRootAsync()` MUST be registered in `AppModule` with `RedisModule` imported ahead of it, `RedisThrottlerStorage` as the `storage`, and default TTL and limit values (60 000 ms / 10) |
 | RL-10 | i18n error message for rate limit | 429 responses MUST include an i18n-translated error body with key `errors.RATE_LIMITED` in es/en/pt |
+| RL-11 | Throttle counters stored in Redis | Counters MUST be kept in Redis under keys prefixed `throttle:`; each hit MUST increment the counter and read its remaining window in a single atomic round trip, arming the expiry only on the first hit of a window, with the TTL expressed in milliseconds |
+| RL-12 | Degraded counting while Redis is unavailable | If Redis cannot be reached, requests MUST still be limited by counting in the failing process's memory; the storage MUST log one warning per 60 seconds naming the Redis key and the number of suppressed failures, MUST clear that tally once Redis recovers, and MUST NOT fail open |
 
 ## Scenarios
 
@@ -49,7 +51,7 @@ Request throttling for public auth endpoints using `@nestjs/throttler` with in-m
 ### RL-S04: Rate limit is configurable via environment variables
 
 **Given** the environment variable `LOGIN_THROTTLE_LIMIT` is set to `3`
-**And** `LOGIN_THROTTLE_TTL` is set to `120`
+**And** `LOGIN_THROTTLE_TTL` is set to `120000`
 **When** the application starts
 **Then** the login endpoint MUST allow a maximum of 3 requests per 120-second window
 **And** the 4th request within that window MUST return 429
@@ -91,6 +93,23 @@ Request throttling for public auth endpoints using `@nestjs/throttler` with in-m
 **And** MUST NOT return 429
 **And** the throttle counter for that IP MUST have been reset
 
+### RL-S09: Throttle counters are shared across instances through Redis
+
+**Given** two instances of the API running against the same Redis
+**And** the login throttle limit is set to 5 requests per 60 seconds
+**When** a client sends 3 POST /auth/login requests to one instance and 3 to the other within the same window
+**Then** the Redis counter for that client under the `throttle:` prefix MUST read 6
+**And** the sixth request MUST be answered with HTTP 429 Too Many Requests
+
+### RL-S10: Redis failure degrades to per-instance counting
+
+**Given** Redis is unreachable
+**When** a client sends POST /auth/login requests beyond the configured limit to the same instance
+**Then** the server MUST still answer HTTP 429 Too Many Requests once the limit is exceeded
+**And** a warning naming the Redis key MUST be logged at most once per 60 seconds
+**And** the warning MUST report how many similar failures were suppressed
+**And** once Redis recovers, the suppressed count MUST be cleared
+
 ## Error Codes
 
 | HTTP Status | Error Code | i18n Key | Description |
@@ -129,8 +148,9 @@ Request throttling for public auth endpoints using `@nestjs/throttler` with in-m
 | File | Change |
 |------|--------|
 | `package.json` | Add `@nestjs/throttler` dependency |
-| `src/app/app.module.ts` | Import and configure `ThrottlerModule` |
-| `src/auth/auth.controller.ts` | Add `@Throttle()` decorators to each endpoint |
+| `src/app/app.module.ts` | Import `RedisModule` and configure `ThrottlerModule.forRootAsync()` with `RedisThrottlerStorage` |
+| `src/config/throttle/dynamic-throttler.guard.ts` | Global `APP_GUARD` applying per-route limits from `ParameterService` |
+| `src/config/throttle/redis-throttler.storage.ts` | Shared Redis counter storage with per-process in-memory fallback |
 | `src/config/env.validation.ts` | Add throttle-related env var validation |
 | `src/common/i18n/translations/en.json` | Add `RATE_LIMITED` key |
 | `src/common/i18n/translations/es.json` | Add `RATE_LIMITED` key |
